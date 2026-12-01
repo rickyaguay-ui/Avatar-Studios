@@ -2,16 +2,13 @@
 // and the Preview is built from what the user wrote. Mesa and Reed stay only as example presets.
 import type { Cue, FormatExample } from '../types';
 
-const PLACEHOLDER_CUES: Cue[] = [
-  { at: 0, voiceover: 'Your headline goes here.', onScreen: 'Your headline' },
-  { at: 4, voiceover: 'Write your own script in the Voice step.', onScreen: 'Your message' },
-  { at: 8, voiceover: 'Your call to action goes here.', onScreen: 'Your call to action' },
-];
+// One empty cue: until the user writes a script there is no caption on the frame (no "Your message" box).
+const PLACEHOLDER_CUES: Cue[] = [{ at: 0, voiceover: '', onScreen: '' }];
 
 /** The example with no built-in R&D copy. */
 export function neutralExample(ex: FormatExample): FormatExample {
   const extra: Record<string, unknown> =
-    ex.id === 'android' ? { cards: [], fallback: 'Your message appears here.' }
+    ex.id === 'android' ? { cards: [], fallback: '' }
     : ex.id === 'pwa' ? { headline: 'Your headline', subhead: 'Your short description goes here.', cards: [], caveat: '', url: 'https://your-app.example' }
     : {};
   return { ...ex, brand: 'Your avatar', backdrop: '/backgrounds/sunrise_hills.png', video: undefined, cues: PLACEHOLDER_CUES, durationSec: 12, extra };

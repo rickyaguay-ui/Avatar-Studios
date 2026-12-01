@@ -65,12 +65,11 @@ function ProfileCircle({ live, svg, size }: { live?: LiveFrameProps; svg: string
 /** The small square: Demo shows the example portrait; Live shows the user's choice (same avatar / another / none). */
 function SquareSlot({ live, portrait, className, imgClass }: { live?: LiveFrameProps; portrait: string; className: string; imgClass: string }) {
   if (!live) return <div className={className}><Img src={portrait} alt="Host portrait" className={imgClass} /></div>;
-  if (!live.showSquare) return null;
+  // Live: no square at all until there is an image for it (never an empty placeholder box).
+  if (!live.showSquare || !live.square) return null;
   return (
     <div aria-label="Small square" className={className}>
-      {live.square
-        ? <img src={live.square} alt="Small square avatar" className={imgClass} />
-        : <div aria-label="No avatar yet" className="w-full h-full border border-dashed border-ink-400 bg-black/40 flex items-center justify-center"><Silhouette /></div>}
+      <img src={live.square} alt="Small square avatar" className={imgClass} />
     </div>
   );
 }
@@ -87,9 +86,18 @@ export function TiktokFrame({ ex, cue, avatarSvg, portrait, playing, showSafe, l
         <ProfileCircle live={live} svg={avatarSvg} size={34} /><span>Like</span><span>Reply</span><span>Share</span>
       </div>
       <div className="absolute left-2 bottom-3 right-14 text-[10px] text-white/90"><b>@example_handle</b><br />{ex.brand}</div>
-      <div className="absolute flex items-center justify-center text-center" style={{ top: `${z.top * 100 + 25}%`, left: `${z.left * 100}%`, right: `${z.right * 100}%` }}>
-        <span key={cue.onScreen} className="bg-black/60 text-gold-300 font-display font-bold text-[17px] leading-tight px-2 py-1 rounded">{cue.onScreen}</span>
-      </div>
+      {live ? (
+        // Live: the caption sits at the top, right under "Following / For You", so it never covers the avatar or scene.
+        cue.onScreen && (
+          <div className="absolute inset-x-3 top-8 flex justify-center text-center" data-testid="caption">
+            <span key={cue.onScreen} className="bg-black/60 text-gold-300 font-display font-bold text-[13px] leading-tight px-2 py-1 rounded">{cue.onScreen}</span>
+          </div>
+        )
+      ) : (
+        <div className="absolute flex items-center justify-center text-center" style={{ top: `${z.top * 100 + 25}%`, left: `${z.left * 100}%`, right: `${z.right * 100}%` }}>
+          <span key={cue.onScreen} className="bg-black/60 text-gold-300 font-display font-bold text-[17px] leading-tight px-2 py-1 rounded">{cue.onScreen}</span>
+        </div>
+      )}
       <SquareSlot live={live} portrait={portrait} className="absolute left-2 bottom-12 w-12 h-12 rounded-md overflow-hidden border border-gold-400" imgClass="w-full h-full object-cover" />
       {showSafe && (
         <div className="absolute border border-dashed border-gold-400/80 pointer-events-none" aria-label="Safe zone overlay"
@@ -141,19 +149,19 @@ export function AndroidFrame({ ex, cue, avatarSvg, portrait, playing, onStep, on
         <div className="absolute top-4 inset-x-2 z-20 flex items-center gap-2">
           <ProfileCircle live={live} svg={avatarSvg} size={26} />
           <span className="text-[11px] font-semibold text-gold-300 flex-1 truncate">{ex.brand}</span>
-          <span className="bg-gold-400 text-ink-950 text-[10px] font-bold rounded-md px-2 py-1 shadow-lg">Install app</span>
+          {!live && <span className="bg-gold-400 text-ink-950 text-[10px] font-bold rounded-md px-2 py-1 shadow-lg">Install app</span>}
         </div>
         <div onClick={tap} title={onStep ? 'Tap right for next, left for back' : undefined}
-          className={`absolute inset-x-0 top-12 bottom-[132px] z-10 flex flex-col items-center justify-center gap-3 px-4 text-center ${onStep ? 'cursor-pointer' : ''}`}>
+          className={`absolute inset-x-0 top-12 bottom-[132px] z-10 flex flex-col gap-3 px-4 ${live ? 'items-start justify-start text-left pt-0' : 'items-center justify-center text-center'} ${onStep ? 'cursor-pointer' : ''}`}>
           {logo
             ? <RbLogo key={`logo-${playing}`} size={190} slam />
-            : <span key={idx} className="bg-black/60 text-gold-300 font-display font-bold text-[19px] leading-tight px-2 py-1 rounded">{cue.onScreen}</span>}
+            : (!live || cue.onScreen) && <span key={idx} className={`bg-black/60 text-gold-300 font-display font-bold leading-tight px-2 py-1 rounded ${live ? 'text-[15px]' : 'text-[19px]'}`}>{cue.onScreen}</span>}
         </div>
         {!logo && (
           <div className="absolute bottom-0 inset-x-0 z-20 p-2 flex flex-col gap-1.5">
             <div className="flex items-end gap-2">
               <SquareSlot live={live} portrait={portrait} className="w-12 h-14 rounded-md overflow-hidden border border-gold-400 shrink-0" imgClass="w-full h-full object-cover object-[50%_68%]" />
-              <p className="text-[10px] text-ink-50 leading-snug">{active ? active.text : ((x as { fallback?: string }).fallback ?? 'Shelter, heat, power, water, waste, and food. One app.')}</p>
+              {(() => { const t = active ? active.text : ((x as { fallback?: string }).fallback ?? 'Shelter, heat, power, water, waste, and food. One app.'); return t ? <p className="text-[10px] text-ink-50 leading-snug">{t}</p> : null; })()}
             </div>
             <div className="grid grid-cols-3 gap-1">
               {x.cards.map((c) => {
@@ -197,7 +205,7 @@ export function PwaFrame({ ex, cue, avatarSvg, portrait, playing, live }: FrameP
           </div>
           <SquareSlot live={live} portrait={portrait} className="w-24 h-32 rounded-lg overflow-hidden border border-gold-400 shrink-0" imgClass="w-full h-full object-cover" />
         </div>
-        <div className="absolute bottom-2 inset-x-0 z-10 text-center"><span key={idx} className="inline-block bg-black/70 text-gold-300 text-[11px] px-2 py-0.5 rounded">{cue.onScreen}</span></div>
+        {(!live || cue.onScreen) && <div className="absolute bottom-2 inset-x-0 z-10 text-center"><span key={idx} className="inline-block bg-black/70 text-gold-300 text-[11px] px-2 py-0.5 rounded">{cue.onScreen}</span></div>}
       </div>
       <div className="grid grid-cols-3 gap-2 p-3 bg-ink-900">
         {x.cards.map((c) => (

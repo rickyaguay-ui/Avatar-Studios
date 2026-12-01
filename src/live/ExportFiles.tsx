@@ -74,8 +74,22 @@ function ExportRow({ item, title, format }: { item: Item; title: string; format:
   );
 }
 
+/** Format step: save the scene/avatar images right where they are picked (same name, Download, Save as and Share as Export). */
+export function SaveImages() {
+  const { s, info } = useNarrator();
+  const items: Item[] = [];
+  if (s.backdrop) items.push({ id: 'scene', role: 'scene', label: 'Save this scene image', src: s.backdrop, mime: guessMime(s.backdrop) });
+  if (info.src) items.push({ id: 'narrator', role: 'narrator', label: 'Save this avatar image', src: info.src, mime: guessMime(info.src) });
+  if (items.length === 0) return null;
+  return (
+    <ul className="grid sm:grid-cols-2 gap-3" aria-label="Save images" data-testid="save-images">
+      {items.map((it) => <ExportRow key={it.id} item={it} title={firstWords(s.script)} format={s.format} />)}
+    </ul>
+  );
+}
+
 /** Live-mode export panel: one file-name field per export, plus Download, Save as and Share. */
-export function ExportFiles({ bundle }: { bundle: string }) {
+export function ExportFiles() {
   const { s, info } = useNarrator();
   const [title, setTitle] = useState(() => firstWords(s.script));
   const format = s.format;
@@ -84,7 +98,6 @@ export function ExportFiles({ bundle }: { bundle: string }) {
   if (s.backdrop) items.push({ id: 'scene', role: 'scene', label: 'Scene backdrop', src: s.backdrop, mime: guessMime(s.backdrop) });
   if (info.src) items.push({ id: 'narrator', role: 'narrator', label: 'Narrator avatar', src: info.src, mime: guessMime(info.src) });
   if (s.squareMode === 'other' && s.squareUrl) items.push({ id: 'square', role: 'square', label: 'Small square avatar', src: s.squareUrl, mime: guessMime(s.squareUrl) });
-  items.push({ id: 'prompt', role: 'prompt', label: 'Prompt bundle', text: bundle, mime: 'text/plain' });
 
   return (
     <Panel title="Name, save and share your files">
@@ -94,9 +107,15 @@ export function ExportFiles({ bundle }: { bundle: string }) {
           className="bg-ink-800 border border-ink-600 rounded px-3 py-2 text-sm text-ink-50 font-normal" />
       </label>
       <p className="text-xs text-ink-400 mt-1 mb-3">File names start from this title and the format ({format}). Change any name before you save or share. No account or key is involved.</p>
-      <ul className="grid lg:grid-cols-2 gap-3" aria-label="Files to export">
-        {items.map((it) => <ExportRow key={it.id} item={it} title={title} format={format} />)}
-      </ul>
+      {items.length === 0 ? (
+        <p className="text-sm text-ink-400 rounded-lg border border-dashed border-ink-600 p-4" data-testid="export-empty">
+          Nothing to export yet. Build an avatar in the Avatar step or generate a scene, then come back to name, save and share the files.
+        </p>
+      ) : (
+        <ul className="grid lg:grid-cols-2 gap-3" aria-label="Files to export">
+          {items.map((it) => <ExportRow key={it.id} item={it} title={title} format={format} />)}
+        </ul>
+      )}
     </Panel>
   );
 }

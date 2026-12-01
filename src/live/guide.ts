@@ -32,8 +32,8 @@ export const GUIDE: Record<StepId, GuideEntry> = {
   },
   export: {
     title: '5. Export',
-    say: 'Copy your project out. The prompt bundle holds the script and avatar settings, and the specs list the sizes and formats each platform expects.',
-    can: ['Copy prompt bundle: script, avatar settings and asset names as text.', 'Copy specs: the platform size and format checklist.', 'Name your files: every export has its own file name field, pre-filled from your title and format.', 'Download saves it with that name. Save as lets you pick the folder where your browser supports it.', 'Share opens your phone\'s share sheet (TikTok, Instagram, Drive and more). If your browser can\'t share that file type, it downloads instead and tells you why.'],
+    say: 'Save and share the files you made. Each file has its own name, and the specs list the sizes and formats each platform expects.',
+    can: ['Copy specs: the platform size and format checklist.', 'Name your files: every export has its own file name field, pre-filled from your title and format.', 'Download saves it with that name. Save as lets you pick the folder where your browser supports it.', 'Share opens the share sheet on your phone (TikTok, Instagram, Drive and more). If your browser cannot share that file type, it downloads instead and tells you why.'],
   },
   integrations: {
     title: '6. Integrations',

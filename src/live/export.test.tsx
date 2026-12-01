@@ -7,7 +7,8 @@ import {
   srcToBlob, supportNote, type NavLike,
 } from './exporter';
 import { StudioProvider } from '../studio/state';
-import { ExportFiles } from './ExportFiles';
+import { ExportFiles, SaveImages } from './ExportFiles';
+import { GUIDE, WELCOME } from './guide';
 
 const jpg = (name = 'my-story-tiktok-scene.jpg') => makeFile(new Blob(['x'], { type: 'image/jpeg' }), name, 'image/jpeg');
 const pdf = () => makeFile(new Blob(['%PDF'], { type: 'application/pdf' }), 'doc.pdf', 'application/pdf');
@@ -128,11 +129,21 @@ test('Save as: opens the real dialog with the typed name and writes the file; fa
   assert.equal(broken.status, 'downloaded'); assert.equal(fell, 2);
 });
 
-test('the Export panel pre-fills every file name from the title and format and offers Download and Share', () => {
-  const html = renderToStaticMarkup(createElement(StudioProvider, null, createElement(ExportFiles, { bundle: 'Brand: x' })));
+test('the Export panel has no prompt bundle; with nothing built it says so instead of listing files', () => {
+  const html = renderToStaticMarkup(createElement(StudioProvider, null, createElement(ExportFiles)));
   assert.match(html, /Project or story title/);
-  assert.match(html, /value="my-story-tiktok-prompt"/);
-  assert.match(html, /my-story-tiktok-prompt\.txt/);
-  assert.match(html, />Download</); assert.match(html, />Share</);
-  assert.doesNotMatch(html, /Save as/); // no showSaveFilePicker in this environment: plain download only
+  assert.match(html, /data-testid="export-empty"/);
+  assert.match(html, /Nothing to export yet/);
+  assert.doesNotMatch(html, /[Pp]rompt bundle/);
+  assert.doesNotMatch(html, /-prompt\.txt/);
+});
+
+test('Format step Save images bar renders nothing until there is an image, and is not the empty Export panel', () => {
+  const html = renderToStaticMarkup(createElement(StudioProvider, null, createElement(SaveImages)));
+  assert.doesNotMatch(html, /Save this/);
+});
+
+test('Live help and walkthrough no longer mention the prompt bundle', () => {
+  assert.doesNotMatch(JSON.stringify([WELCOME, GUIDE]), /prompt bundle/i);
+  assert.match(GUIDE.export.say, /Save and share the files you made/);
 });

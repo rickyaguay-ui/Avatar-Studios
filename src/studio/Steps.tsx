@@ -16,7 +16,7 @@ import { SQUARE_LABELS, resolveNarrator } from '../live/narrator';
 import { NarratorBadge, SquarePicker } from '../live/NarratorPanel';
 import { LIVE_INTEGRATIONS } from '../live/integrations';
 import { LiveBackdropPanel } from '../live/LiveBackdrop';
-import { ExportFiles } from '../live/ExportFiles';
+import { ExportFiles, SaveImages } from '../live/ExportFiles';
 
 const FORMAT_BLURB: Record<FormatId, string> = {
   android: 'Native app intro: system splash, then three onboarding cards.',
@@ -71,6 +71,7 @@ export function FormatStep() {
         <div className="flex justify-center items-start p-4 rounded-xl bg-ink-900 border border-ink-700 min-h-[400px]">
           <Frame ex={frameEx} cue={cue} avatarSvg={svg} portrait={portrait} playing={false} showSafe={false} live={liveFrame} />
         </div>
+        {APP_MODE === 'live' && <SaveImages />}
         {APP_MODE === 'live' && <LiveBackdropPanel />}
       </div>
     </div>
@@ -367,12 +368,12 @@ export function ExportStep() {
       {APP_MODE === 'live' && <Panel><NarratorBadge /><p className="text-xs text-ink-400 mt-2">Small square: {SQUARE_LABELS[s.squareMode]}.</p></Panel>}
       <Panel title={`Export: ${ex.label}`}>
         <div className="flex flex-wrap gap-3">
-          <Button primary onClick={() => copy('Prompt bundle', bundle)}>Copy prompt bundle</Button>
-          <Button onClick={() => copy('Specs', specText)}>Copy specs</Button>
+          {APP_MODE === 'demo' && <Button primary onClick={() => copy('Prompt bundle', bundle)}>Copy prompt bundle</Button>}
+          <Button primary={APP_MODE === 'live'} onClick={() => copy('Specs', specText)}>Copy specs</Button>
         </div>
         {msg && <p role="status" className="text-sm text-ok mt-3">{msg}</p>}
       </Panel>
-      {APP_MODE === 'live' && <ExportFiles bundle={bundle} />}
+      {APP_MODE === 'live' && <ExportFiles />}
       <div className="grid lg:grid-cols-2 gap-6">
         <Panel title="Expected output by platform">
           <div className="flex flex-col gap-4">
@@ -388,9 +389,11 @@ export function ExportStep() {
             ))}
           </div>
         </Panel>
-        <Panel title="Prompt bundle preview">
-          <pre className="text-[11px] text-ink-200 whitespace-pre-wrap bg-ink-950 rounded p-3 max-h-[28rem] overflow-auto">{bundle}</pre>
-        </Panel>
+        {APP_MODE === 'demo' && (
+          <Panel title="Prompt bundle preview">
+            <pre className="text-[11px] text-ink-200 whitespace-pre-wrap bg-ink-950 rounded p-3 max-h-[28rem] overflow-auto">{bundle}</pre>
+          </Panel>
+        )}
       </div>
     </div>
   );

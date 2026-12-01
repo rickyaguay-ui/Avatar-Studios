@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { Button } from '../studio/Media';
 import { STEPS, useStudio } from '../studio/state';
 import { GUIDE, WELCOME, type GuideEntry } from './guide';
+import { INTRO_REPLAY_EVENT } from './LiveIntro';
 
 /** Live-mode walkthrough: one text card per section. Text only, no audio. */
 export function LiveWalkthrough() {
@@ -56,6 +57,7 @@ export function HelpButton() {
           </ul>
           <div className="flex gap-2 mt-4">
             <Button onClick={() => { setOpen(false); d({ t: 'walkthrough', open: true }); }}>Replay walkthrough</Button>
+            <Button onClick={() => { setOpen(false); window.dispatchEvent(new Event(INTRO_REPLAY_EVENT)); }}>Replay intro</Button>
           </div>
         </div>
       )}

@@ -3,6 +3,7 @@ import { StudioProvider, STEPS, useStudio } from './studio/state';
 import { AvatarStep, ExportStep, FormatStep, IntegrationsStep, PreviewStep, VoiceStep } from './studio/Steps';
 import { Onboarding } from './studio/Onboarding';
 import { HelpButton, LiveWalkthrough } from './live/LiveGuide';
+import { IntroGate, INTRO_REPLAY_EVENT } from './live/LiveIntro';
 import { LiveAvatarStep } from './live/LiveAvatar';
 
 function Shell() {
@@ -24,12 +25,15 @@ function Shell() {
               </button>
             ))}
             {APP_MODE === 'demo' && <button onClick={() => d({ t: 'walkthrough', open: true })} className="px-3 py-1.5 rounded-md text-sm text-ink-400 hover:text-ink-50">Walkthrough</button>}
+            {APP_MODE === 'live' && <button onClick={() => window.dispatchEvent(new Event(INTRO_REPLAY_EVENT))} data-testid="replay-intro" className="px-3 py-1.5 rounded-md text-sm text-ink-400 hover:text-ink-50">Intro</button>}
+            {APP_MODE === 'live' && <button onClick={() => d({ t: 'walkthrough', open: true })} data-testid="replay-walkthrough" className="px-3 py-1.5 rounded-md text-sm text-ink-400 hover:text-ink-50">Walkthrough</button>}
           </nav>
           {APP_MODE === 'live' && <HelpButton />}
         </div>
       </header>
       <main className="max-w-6xl mx-auto px-4 py-6"><Screen /></main>
       {s.walkthrough && (APP_MODE === 'demo' ? <Onboarding /> : <LiveWalkthrough />)}
+      {APP_MODE === 'live' && <IntroGate />}
     </div>
   );
 }
