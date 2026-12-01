@@ -1,4 +1,4 @@
-import type { Provider, ImageResult } from './provider';
+import type { Provider, ImageResult, OutlineResult } from './provider';
 import type { Result } from '../types';
 import { getExample } from './examples';
 import { neutralExample } from '../live/neutral';
@@ -64,8 +64,11 @@ export const liveProvider: Provider = {
       ? post<ImageResult>('/api/generate-backdrop', { prompt, seed, width, height }, 'Image generation')
       : post<ImageResult>('/api/generate-image', { prompt, seed, width, height, provider: 'cloudflare' }, 'Image generation');
   },
-  async editImage({ prompt, image, seed, width, height }) {
-    return post<ImageResult>('/api/edit-image', { prompt, image, seed, width, height }, 'Image editing');
+  async editImage({ prompt, image, images, seed, width, height }) {
+    return post<ImageResult>('/api/edit-image', { prompt, image, ...(images?.length ? { images } : {}), seed, width, height }, 'Image editing');
+  },
+  async writeOutline(req) {
+    return post<OutlineResult>('/api/outline', req, 'The outline writer');
   },
   async speak({ format, host, text, voiceId }) {
     // voiceId (an ElevenLabs voice picked in the Voice step) wins; otherwise the host's voice from .env is used.

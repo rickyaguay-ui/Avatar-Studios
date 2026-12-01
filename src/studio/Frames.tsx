@@ -149,7 +149,7 @@ export function AndroidFrame({ ex, cue, avatarSvg, portrait, playing, onStep, on
         <div className="absolute top-4 inset-x-2 z-20 flex items-center gap-2">
           <ProfileCircle live={live} svg={avatarSvg} size={26} />
           <span className="text-[11px] font-semibold text-gold-300 flex-1 truncate">{ex.brand}</span>
-          {!live && <span className="bg-gold-400 text-ink-950 text-[10px] font-bold rounded-md px-2 py-1 shadow-lg">Install app</span>}
+          <span className="bg-gold-400 text-ink-950 text-[10px] font-bold rounded-md px-2 py-1 shadow-lg">Install app</span>
         </div>
         <div onClick={tap} title={onStep ? 'Tap right for next, left for back' : undefined}
           className={`absolute inset-x-0 top-12 bottom-[132px] z-10 flex flex-col gap-3 px-4 ${live ? 'items-start justify-start text-left pt-0' : 'items-center justify-center text-center'} ${onStep ? 'cursor-pointer' : ''}`}>
@@ -201,7 +201,7 @@ export function PwaFrame({ ex, cue, avatarSvg, portrait, playing, live }: FrameP
             <div className="flex items-center gap-2 mb-2"><ProfileCircle live={live} svg={avatarSvg} size={28} /><span className="text-[11px] text-gold-300 font-semibold">{ex.brand}</span></div>
             <h3 className="font-display text-xl leading-tight text-ink-50">{x.headline}</h3>
             <p className="text-[11px] text-ink-200 mt-1">{x.subhead}</p>
-            <div className="mt-3 inline-block bg-gold-400 text-ink-950 text-[11px] font-bold rounded px-3 py-1">Install the app</div>
+            {!live && <div className="mt-3 inline-block bg-gold-400 text-ink-950 text-[11px] font-bold rounded px-3 py-1">Install the app</div>}
           </div>
           <SquareSlot live={live} portrait={portrait} className="w-24 h-32 rounded-lg overflow-hidden border border-gold-400 shrink-0" imgClass="w-full h-full object-cover" />
         </div>

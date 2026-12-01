@@ -29,7 +29,7 @@ export const BLANKS: BlankDef[] = [
     'soft natural window light', 'warm golden-hour light', 'bright studio softbox lighting', 'overcast daylight', 'dramatic side lighting', 'warm lamp light', 'backlit with a rim light'] },
   { key: 'framing', label: 'Framing', options: ['head and shoulders', 'bust portrait', 'waist-up', 'full body'] },
   { key: 'style', label: 'Style', options: [
-    'photorealistic photograph', 'cinematic film still', 'soft digital illustration', 'watercolor painting', 'flat vector illustration', '3D animated character render', 'anime illustration', 'pencil sketch', 'pixel art'] },
+    'photorealistic photograph', 'stained-glass mosaic art, glowing gold, green and blue tiles', 'cinematic film still', 'soft digital illustration', 'watercolor painting', 'comic book illustration', 'flat vector illustration', '3D animated character render', 'anime illustration', 'pencil sketch', 'pixel art'] },
 ];
 
 export const DEFAULT_FORM: PortraitForm = {

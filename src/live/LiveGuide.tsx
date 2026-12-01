@@ -1,13 +1,14 @@
 import { useState } from 'react';
 import { Button } from '../studio/Media';
-import { STEPS, useStudio } from '../studio/state';
+import { useStudio } from '../studio/state';
+import { LIVE_STEPS } from './steps';
 import { GUIDE, WELCOME, type GuideEntry } from './guide';
 import { INTRO_REPLAY_EVENT } from './LiveIntro';
 
 /** Live-mode walkthrough: one text card per section. Text only, no audio. */
 export function LiveWalkthrough() {
   const { d } = useStudio();
-  const slides: GuideEntry[] = [WELCOME, ...STEPS.map((st) => GUIDE[st.id])];
+  const slides: GuideEntry[] = [WELCOME, ...LIVE_STEPS.map((st) => GUIDE[st.id])];
   const [i, setI] = useState(0);
   const slide = slides[i];
   const close = () => d({ t: 'walkthrough', open: false });

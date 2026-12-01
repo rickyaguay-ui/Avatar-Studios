@@ -17,10 +17,11 @@ import { NarratorBadge, SquarePicker } from '../live/NarratorPanel';
 import { LIVE_INTEGRATIONS } from '../live/integrations';
 import { LiveBackdropPanel } from '../live/LiveBackdrop';
 import { ExportFiles, SaveImages } from '../live/ExportFiles';
+import { StarterPicker } from '../live/StarterPicker';
 
 const FORMAT_BLURB: Record<FormatId, string> = {
   android: 'Native app intro: system splash, then three onboarding cards.',
-  pwa: 'Web / PWA landing page in a 16:9 browser frame with an install button.',
+  pwa: APP_MODE === 'live' ? 'Web / PWA landing page in a 16:9 browser frame.' : 'Web / PWA landing page in a 16:9 browser frame with an install button.',
   tiktok: 'Vertical 9:16 short for TikTok / Reels with a configurable safe-zone overlay.',
 };
 export const HOSTS: Record<HostId, { name: string; blurb: string }> = {
@@ -71,6 +72,7 @@ export function FormatStep() {
         <div className="flex justify-center items-start p-4 rounded-xl bg-ink-900 border border-ink-700 min-h-[400px]">
           <Frame ex={frameEx} cue={cue} avatarSvg={svg} portrait={portrait} playing={false} showSafe={false} live={liveFrame} />
         </div>
+        {APP_MODE === 'live' && <StarterPicker />}
         {APP_MODE === 'live' && <SaveImages />}
         {APP_MODE === 'live' && <LiveBackdropPanel />}
       </div>
@@ -182,7 +184,7 @@ export function VoiceStep() {
   // The picked ElevenLabs voice: an extra voice (voiceId) or the base voice of the selected host.
   const picked = ELEVEN_VOICES.find((v) => (s.voiceId ? v.id === s.voiceId : v.host === s.host));
   // The script box. Demo starts from the voice's announcement. Live starts empty (the user writes their own) and never overwrites their text.
-  const [script, setScript] = useState(demo ? (picked?.intro ?? '') : '');
+  const [script, setScript] = useState(demo ? (picked?.intro ?? '') : s.script);
   useEffect(() => { if (demo) setScript(picked?.intro ?? ''); }, [picked?.id]);
   // Live mode: share the script so the Preview plays what the user wrote here.
   useEffect(() => { if (!demo) d({ t: 'script', text: script }); }, [script, demo]);

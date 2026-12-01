@@ -329,18 +329,23 @@ function dataUrlToBlob(dataUrl: string): Blob | null {
   return new Blob([Buffer.from(m[2], 'base64')], { type: m[1] });
 }
 
-/** FLUX.2 klein: text-to-image, or true image editing when `image` (a data URL) is given. */
-async function cloudflareKlein(opts: { prompt: string; width: number; height: number; seed?: number; image?: string }): Promise<string> {
+const MAX_REFERENCE_IMAGES = 4; // FLUX.2 klein 4B on Workers AI takes up to 4 input images
+
+/** FLUX.2 klein: text-to-image, or true image editing / multi-reference when `image` / `images` (data URLs) are given.
+ *  Image 1 is input_image_0, image 2 is input_image_1, and so on (the prompt can say "image 1", "image 2"). */
+async function cloudflareKlein(opts: { prompt: string; width: number; height: number; seed?: number; image?: string; images?: string[] }): Promise<string> {
   const fd = new FormData();
   fd.append('prompt', opts.prompt.slice(0, 2048));
   fd.append('width', String(opts.width));
   fd.append('height', String(opts.height));
   if (opts.seed !== undefined) fd.append('seed', String(opts.seed));
-  if (opts.image) {
-    const blob = dataUrlToBlob(opts.image);
-    if (!blob) throw new Error('The image to edit must be a JPEG, PNG or WebP data URL');
-    fd.append('input_image_0', blob, 'input');
-  }
+  const refs = opts.images?.length ? opts.images : opts.image ? [opts.image] : [];
+  if (refs.length > MAX_REFERENCE_IMAGES) throw new Error(`At most ${MAX_REFERENCE_IMAGES} reference images are supported`);
+  refs.forEach((ref, i) => {
+    const blob = dataUrlToBlob(ref);
+    if (!blob) throw new Error('Each reference image must be a JPEG, PNG or WebP data URL');
+    fd.append(`input_image_${i}`, blob, 'input');
+  });
   const resp = await fetch(cfUrl(CF_KLEIN), { method: 'POST', headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, body: fd });
   const json: any = await resp.json().catch(() => null);
   if (!resp.ok || !json?.result?.image) throw new Error(`FLUX.2 klein failed: ${json?.errors?.[0]?.message || `HTTP ${resp.status}`}`);
@@ -603,11 +608,15 @@ app.post('/api/generate-backdrop', async (req, res) => {
 // Same Cloudflare account and token. No fallback here: the client falls back to a same-seed regeneration.
 app.post('/api/edit-image', async (req, res) => {
   const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
-  const image = typeof req.body?.image === 'string' ? req.body.image : '';
+  // One reference (`image`, the original contract) or up to four (`images`: image 1 first, e.g. an uploaded anchor photo).
+  const images: string[] = Array.isArray(req.body?.images) ? req.body.images : typeof req.body?.image === 'string' ? [req.body.image] : [];
   if (!prompt) return res.status(400).json({ error: 'Instruction is required' });
   if (prompt.length > 1500) return res.status(400).json({ error: 'Instruction is too long (max 1500 characters)' });
-  if (!dataUrlToBlob(image)) return res.status(400).json({ error: 'An image (JPEG, PNG or WebP data URL) is required' });
-  if (image.length > 6_000_000) return res.status(400).json({ error: 'Image is too large to edit' });
+  if (images.length === 0 || images.some((im) => typeof im !== 'string' || !dataUrlToBlob(im))) {
+    return res.status(400).json({ error: 'An image (JPEG, PNG or WebP data URL) is required' });
+  }
+  if (images.length > MAX_REFERENCE_IMAGES) return res.status(400).json({ error: `At most ${MAX_REFERENCE_IMAGES} reference images are supported` });
+  if (images.some((im) => im.length > 6_000_000)) return res.status(400).json({ error: 'Image is too large to edit' });
   if (!cloudflareConfigured()) {
     return res.status(503).json({ error: 'Image editing is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.', code: 'edit_unavailable' });
   }
@@ -616,12 +625,90 @@ app.post('/api/edit-image', async (req, res) => {
     const width = clampDim(req.body?.width, 1024);
     const height = clampDim(req.body?.height, 1024);
     const seed = clampSeed(req.body?.seed);
-    const imageUrl = await cloudflareKlein({ prompt, width, height, seed, image });
-    console.log(`[edit] provider=cloudflare model=flux-2-klein-4b ${Date.now() - started}ms`);
+    const imageUrl = await cloudflareKlein({ prompt, width, height, seed, images });
+    console.log(`[edit] provider=cloudflare model=flux-2-klein-4b refs=${images.length} ${Date.now() - started}ms`);
     res.json({ imageUrl, provider: 'cloudflare', model: 'flux-2-klein-4b', method: 'edit', width, height, seed });
   } catch (error: any) {
     console.error('Image edit error:', error?.message || error);
     res.status(502).json({ error: error?.message || 'Image editing is unavailable', code: 'edit_unavailable' });
+  }
+});
+
+// 2d. Slideshow outline writer: a Workers AI text model on the same Cloudflare account and token (no new key).
+// The model's reply is parsed and cleaned here, so the page only ever receives short plain strings.
+const CF_OUTLINE_MODELS = ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-3.1-8b-instruct-fp8-fast'];
+export interface OutlineSlide { caption: string; narration: string; scene: string }
+
+const tidyText = (v: unknown, max: number): string =>
+  typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() : '';
+
+/** Model reply (text) -> a clean list of slides. Throws if there are fewer than two usable slides. */
+export function cleanOutline(raw: unknown, count: number): OutlineSlide[] {
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    const a = raw.indexOf('['), b = raw.lastIndexOf(']');
+    if (a < 0 || b <= a) throw new Error('The outline was not a list');
+    data = JSON.parse(raw.slice(a, b + 1));
+  }
+  if (!Array.isArray(data)) throw new Error('The outline was not a list');
+  const slides = data
+    .map((it: any) => ({ caption: tidyText(it?.caption, 60), narration: tidyText(it?.narration, 240), scene: tidyText(it?.scene, 240) }))
+    .filter((s) => s.caption && s.scene)
+    .slice(0, count);
+  if (slides.length < 2) throw new Error('The outline had too few usable slides');
+  return slides;
+}
+
+async function cloudflareOutline(o: { topic: string; audience: string; tone: string; count: number }): Promise<{ slides: OutlineSlide[]; model: string }> {
+  const system =
+    'You write short slideshow outlines for a college class presentation. Reply with ONLY a JSON array, no markdown and no commentary. ' +
+    'Each item is an object with exactly these keys: "caption" (the on-screen title, at most 60 characters), ' +
+    '"narration" (what the narrator says out loud, one or two short sentences, at most 220 characters), ' +
+    '"scene" (the picture for the slide, at most 200 characters, describing only what is seen: people, place, light and mood; ' +
+    'never mention text, words, letters, signs or logos in the picture). ' +
+    'Make captions vivid and specific, never generic labels like "Intro" or "Conclusion". Write the narration in first person, as the presenter. ' +
+    'Make every scene a concrete, different image: change the place, the light and how close the camera is from slide to slide, and say what any person in it is doing. ' +
+    `Write exactly ${o.count} items. The first slide is a hook and the last slide is a closing line.`;
+  const user = `Topic: ${o.topic}\nAudience: ${o.audience}\nTone: ${o.tone}\nSlides: ${o.count}`;
+  let lastErr = 'no model answered';
+  for (const model of CF_OUTLINE_MODELS) {
+    try {
+      const resp = await fetch(cfUrl(model), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 1400, temperature: 0.6 }),
+        signal: AbortSignal.timeout(40_000),
+      });
+      const json: any = await resp.json().catch(() => null);
+      if (!resp.ok) { lastErr = `${model}: ${json?.errors?.[0]?.message || `HTTP ${resp.status}`}`; continue; }
+      const result = json?.result;
+      const text = result?.response ?? result?.choices?.[0]?.message?.content ?? result?.output_text ?? '';
+      return { slides: cleanOutline(typeof text === 'string' || Array.isArray(text) ? text : JSON.stringify(text), o.count), model: model.replace('@cf/', '') };
+    } catch (e: any) {
+      lastErr = `${model}: ${e?.message || e}`;
+    }
+  }
+  throw new Error(`The outline writer is unavailable (${lastErr})`);
+}
+
+app.post('/api/outline', async (req, res) => {
+  const topic = tidyText(req.body?.topic, 300);
+  const pick = (v: unknown, list: string[]) => (typeof v === 'string' && list.includes(v) ? v : list[0]);
+  const audience = pick(req.body?.audience, ['my classmates', 'my professor', 'a general audience']);
+  const tone = pick(req.body?.tone, ['warm and personal', 'confident and clear', 'playful and fun']);
+  const count = Math.min(10, Math.max(3, Number.isInteger(req.body?.count) ? req.body.count : 6));
+  if (!topic) return res.status(400).json({ error: 'A topic is required' });
+  if (!cloudflareConfigured()) {
+    return res.status(503).json({ error: 'The outline writer is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.', code: 'outline_unavailable' });
+  }
+  try {
+    const started = Date.now();
+    const out = await cloudflareOutline({ topic, audience, tone, count });
+    console.log(`[outline] provider=cloudflare model=${out.model} slides=${out.slides.length} ${Date.now() - started}ms`);
+    res.json({ slides: out.slides, model: out.model, source: 'ai' });
+  } catch (error: any) {
+    console.error('Outline error:', error?.message || error);
+    res.status(502).json({ error: error?.message || 'The outline writer is unavailable', code: 'outline_unavailable' });
   }
 });
 

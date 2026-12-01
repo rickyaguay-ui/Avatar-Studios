@@ -5,6 +5,7 @@
 export const MIME_EXT: Record<string, string> = {
   'image/jpeg': 'jpg', 'image/png': 'png', 'image/webp': 'webp', 'image/svg+xml': 'svg', 'text/plain': 'txt', 'text/markdown': 'md',
   'application/pdf': 'pdf', 'application/json': 'json', 'video/mp4': 'mp4', 'video/webm': 'webm', 'audio/mpeg': 'mp3',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation': 'pptx', 'application/zip': 'zip',
 };
 export const KNOWN_EXTS = [...new Set(Object.values(MIME_EXT)), 'jpeg'];
 
@@ -14,7 +15,7 @@ export function extForMime(mime: string): string {
 
 /** "My Story: Part 1!" -> "my-story-part-1". Lowercase, ASCII, dashes. */
 export function slugify(text: string, max = 60): string {
-  const s = text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+  const s = text.normalize('NFKD').replace(/[̀-ͯ]/g, '').toLowerCase().replace(/['’]/g, '').replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
   return s.slice(0, max).replace(/-+$/, '');
 }
 

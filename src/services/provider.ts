@@ -8,7 +8,10 @@ export interface PortraitRequest {
 }
 export interface ImageResult { imageUrl: string; model?: string; width?: number; height?: number; seedHonored?: boolean }
 export interface GenerateImageRequest { kind: 'portrait' | 'scene'; prompt: string; seed: number; width: number; height: number }
-export interface EditImageRequest { prompt: string; image: string; seed: number; width: number; height: number }
+/** `image` is the reference. `images` (up to 4, image 1 first) is used instead when present, e.g. an anchor photo. */
+export interface EditImageRequest { prompt: string; image: string; images?: string[]; seed: number; width: number; height: number }
+export interface OutlineRequest { topic: string; audience: string; tone: string; count: number }
+export interface OutlineResult { slides: { caption: string; narration: string; scene: string }[]; model?: string; source: 'ai' }
 export interface SpeakRequest { format: FormatId; host: HostId; text: string; voiceId?: string }
 export type IntegrationStatus = Record<IntegrationId, boolean>;
 
@@ -24,6 +27,8 @@ export interface Provider {
   generateImage?(req: GenerateImageRequest): Promise<Result<ImageResult>>;
   /** Live mode only: true image editing from an instruction (reference image in, edited image out). */
   editImage?(req: EditImageRequest): Promise<Result<ImageResult>>;
+  /** Live mode only: a slideshow outline written by a text model (caption, narration and scene per slide). */
+  writeOutline?(req: OutlineRequest): Promise<Result<OutlineResult>>;
   /** Returns an audio URL for the narration. Demo: the committed clip. Live: ElevenLabs via the server. */
   speak(req: SpeakRequest): Promise<Result<{ audioUrl: string }>>;
 }

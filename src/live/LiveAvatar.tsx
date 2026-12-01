@@ -10,8 +10,9 @@ import { FIELDS, HOSTS, useCurrent } from '../studio/Steps';
 import { useDictation } from './dictation';
 import { BLANKS, DEFAULT_FORM, PRESETS, type BlankDef, type PortraitForm } from './portraitOptions';
 import { ImageEditor } from './ImageEditor';
-import { generateFirst, type ImageApi } from './imageActions';
-import { assemblePrompt, newSeed, recordFromPicks } from './promptRecord';
+import { ANCHOR_RULE, generateFirst, type ImageApi } from './imageActions';
+import { assemblePrompt, newSeed, recordForAnchoredPortrait, recordFromPicks } from './promptRecord';
+import { AnchorPanel } from './AnchorPanel';
 import { cropToWidescreen } from './scene';
 
 const OTHER = '__other__';
@@ -45,15 +46,18 @@ export function LiveAvatarStep() {
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const dict = useDictation((t) => setExtra((p) => ((p.trim() ? p.trimEnd() + ' ' : '') + t).slice(0, 600)));
-  const prompt = assemblePrompt('portrait', recordFromPicks(form, extra, onlyMine, 0));
+  const anchored = s.anchorOn && !!s.anchor;
+  // With an anchor photo the photo decides how the person looks, so the age/skin/hair/build picks are left out of the prompt.
+  const buildRecord = (seed: number) => (anchored ? recordForAnchoredPortrait(form, onlyMine ? '' : extra, seed) : recordFromPicks(form, extra, onlyMine, seed));
+  const prompt = anchored ? `${ANCHOR_RULE} ${assemblePrompt('portrait', buildRecord(0), { anchored: true })}` : assemblePrompt('portrait', recordFromPicks(form, extra, onlyMine, 0));
   const set = (k: keyof PortraitForm) => (v: string) => setForm((f) => ({ ...f, [k]: v }));
   const bg = s.backdrop ? { backgroundImage: `url(${s.backdrop})`, backgroundSize: 'cover', backgroundPosition: 'center' } : undefined;
 
   const generate = async () => {
     if (onlyMine && !extra.trim()) { setMsg('Type or dictate your description first.'); return; }
     setBusy(true); setMsg(null);
-    const record = recordFromPicks(form, extra, onlyMine, newSeed());
-    const r = await generateFirst(provider as unknown as ImageApi, 'portrait', record, cropToWidescreen);
+    const record = buildRecord(newSeed());
+    const r = await generateFirst(provider as unknown as ImageApi, 'portrait', record, cropToWidescreen, anchored ? s.anchor : null);
     setBusy(false);
     if (!r.ok) { setMsg(r.message); return; }
     d({ t: 'imgGen', kind: 'portrait', version: { ...r.version, id: 0 } });
@@ -61,6 +65,7 @@ export function LiveAvatarStep() {
 
   return (
     <div className="flex flex-col gap-6">
+      <AnchorPanel />
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         <Panel title="Avatar customizer (DiceBear Open Peeps)">
           <div className="grid sm:grid-cols-2 gap-3">
@@ -128,6 +133,7 @@ export function LiveAvatarStep() {
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         <Panel title="What will be generated">
           <p className="text-sm text-ink-50 bg-ink-800 border border-ink-700 rounded p-3 leading-relaxed" aria-live="polite">{prompt}</p>
+          {anchored && <p className="text-xs text-gold-300 mt-2" data-testid="anchor-note">Using your anchor photo as image 1. The age, skin, hair and build picks are left out; wardrobe, setting, lighting, framing, style and expression still apply.</p>}
           <label className="flex items-center gap-2 text-xs text-ink-200 mt-3">
             <input type="checkbox" checked={onlyMine} onChange={(e) => setOnlyMine(e.target.checked)} />
             Use only my words (ignore the picks)

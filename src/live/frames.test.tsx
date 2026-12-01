@@ -42,15 +42,29 @@ test('TikTok: the caption sits at the top under "Following / For You", not in th
   assert.doesNotMatch(html, /top:\s*\d+(\.\d+)?%/); // the old mid-frame position style is gone in Live
 });
 
-test('Android: no "Install app" chip in Live, and the caption is top-left under the avatar row', () => {
+test('Android shows the "Install app" chip in Live, and the caption is top-left under the avatar row', () => {
   const html = render('android', HELLO, live({ narrator: 'me.jpg', square: 'me.jpg' }));
-  assert.doesNotMatch(html, /Install app/);
+  assert.match(html, />Install app</);
   assert.match(html, /items-start justify-start text-left/);
   assert.match(html, />Hello there\.</);
 });
 
-test('PWA keeps its Install button in Live (only Android drops it)', () => {
-  assert.match(render('pwa', HELLO, live({ narrator: 'me.jpg', square: 'me.jpg' })), /Install the app/);
+test('the install button is only on Android in Live: not on PWA, not on TikTok', () => {
+  const l = live({ narrator: 'me.jpg', square: 'me.jpg' });
+  assert.doesNotMatch(render('pwa', HELLO, l), /Install/);
+  assert.doesNotMatch(render('tiktok', HELLO, l), /Install/);
+  assert.doesNotMatch(render('pwa', EMPTY, live()), /Install/, 'also before anything is written');
+  assert.match(render('android', EMPTY, live()), />Install app</, 'also before anything is written');
+});
+
+test('Demo frames are unchanged: Android has its "Install app" chip and PWA keeps its "Install the app" button', () => {
+  const demo = (id: 'android' | 'pwa') => {
+    const ex = getExample(id);
+    const C = id === 'android' ? AndroidFrame : PwaFrame;
+    return renderToStaticMarkup(createElement(C, { ex, cue: ex.cues[0], avatarSvg: SVG, portrait: '', playing: false, showSafe: false }));
+  };
+  assert.match(demo('android'), />Install app</);
+  assert.match(demo('pwa'), />Install the app</);
 });
 
 test('a written script brings the caption back', () => {

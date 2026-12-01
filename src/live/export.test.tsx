@@ -147,3 +147,8 @@ test('Live help and walkthrough no longer mention the prompt bundle', () => {
   assert.doesNotMatch(JSON.stringify([WELCOME, GUIDE]), /prompt bundle/i);
   assert.match(GUIDE.export.say, /Save and share the files you made/);
 });
+
+test('apostrophes do not split words in file names ("It\'s finals day" -> its-finals-day)', () => {
+  assert.equal(slugify("It's finals presentation day"), 'its-finals-presentation-day');
+  assert.equal(slugify('Ricky’s story'), 'rickys-story');
+});

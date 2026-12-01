@@ -86,3 +86,69 @@ test('edit-image is behind the access code (a throwaway test value)', async () =
   assert.equal((await postTo('/api/edit-image', { prompt: 'x', image: IMG })).status, 401);
   delete process.env.APP_ACCESS_CODE;
 });
+
+test('edit-image takes up to four reference images: image 1 (the anchor photo) is input_image_0, image 2 is input_image_1', async () => {
+  withCf();
+  const m = mockCloudflare(() => ({ ok: true, body: { result: { image: JPEG } } }));
+  const r = await postTo('/api/edit-image', { prompt: 'Image 1 is the person. A classroom.', images: [IMG, IMG], seed: 7, width: 1024, height: 576 });
+  m.restore();
+  assert.equal(r.status, 200);
+  const f = m.calls[0].form!;
+  assert.ok(f.input_image_0 && f.input_image_1, 'both references are sent');
+  assert.equal(f.input_image_2, undefined);
+  assert.equal(f.seed, '7');
+});
+
+test('edit-image still accepts the single `image` field, and rejects five references or a bad one', async () => {
+  withCf();
+  const m = mockCloudflare(() => ({ ok: true, body: { result: { image: JPEG } } }));
+  const one = await postTo('/api/edit-image', { prompt: 'x', image: IMG });
+  assert.equal(one.status, 200);
+  assert.ok(m.calls[0].form!.input_image_0);
+  const five = await postTo('/api/edit-image', { prompt: 'x', images: [IMG, IMG, IMG, IMG, IMG] });
+  assert.equal(five.status, 400);
+  const bad = await postTo('/api/edit-image', { prompt: 'x', images: [IMG, 'not-an-image'] });
+  assert.equal(bad.status, 400);
+  m.restore();
+  assert.equal(m.calls.length, 1, 'no Cloudflare call was made for the rejected requests');
+});
+
+const OUTLINE = JSON.stringify([
+  { caption: 'The hook', narration: 'It starts here.', scene: 'a student at a desk at night' },
+  { caption: 'The build', narration: 'We built it.', scene: 'a bright classroom with a whiteboard' },
+  { caption: 'The result', narration: 'It works.', scene: 'a proud student holding a laptop' },
+]);
+
+test('outline: a text model on the same Cloudflare token writes clean slides', async () => {
+  withCf();
+  const m = mockCloudflare(() => ({ ok: true, body: { result: { response: `Here you go:\n${OUTLINE}\nEnjoy` } } }));
+  const r = await postTo('/api/outline', { topic: 'My AI class project', audience: 'my professor', tone: 'confident and clear', count: 3 });
+  m.restore();
+  const j = await r.json() as any;
+  assert.equal(r.status, 200); assert.equal(j.source, 'ai'); assert.equal(j.slides.length, 3);
+  assert.deepEqual(Object.keys(j.slides[0]).sort(), ['caption', 'narration', 'scene']);
+  assert.match(m.calls[0].url, /llama-3\.3-70b/);
+  assert.match(JSON.stringify(m.calls[0].json), /my professor/);
+});
+
+test('outline: falls back to the smaller model, then reports unavailable; bad input is a 400', async () => {
+  withCf();
+  const m = mockCloudflare((c) => c.url.includes('70b') ? { ok: false, status: 500, body: { errors: [{ message: 'busy' }] } } : { ok: true, body: { result: { response: OUTLINE } } });
+  const r = await postTo('/api/outline', { topic: 'x topic', count: 99 });
+  assert.equal(r.status, 200);
+  assert.match(m.calls[1].url, /llama-3\.1-8b/);
+  m.restore();
+  const none = mockCloudflare(() => ({ ok: true, body: { result: { response: 'sorry, I cannot do that' } } }));
+  const fail = await postTo('/api/outline', { topic: 'x topic' });
+  none.restore();
+  assert.equal(fail.status, 502);
+  assert.equal(((await fail.json()) as any).code, 'outline_unavailable');
+  assert.equal((await postTo('/api/outline', { topic: '   ' })).status, 400);
+});
+
+test('cleanOutline trims, caps lengths, drops empty items and limits the count', async () => {
+  const { cleanOutline } = await import('../../server');
+  const out = cleanOutline([{ caption: 'A'.repeat(100), narration: 'n', scene: 's' }, { caption: '', scene: 'x' }, { caption: 'B', scene: 'y' }, { caption: 'C', scene: 'z' }], 2);
+  assert.equal(out.length, 2); assert.equal(out[0].caption.length, 60); assert.equal(out[1].caption, 'B');
+  assert.throws(() => cleanOutline('[{"caption":"only one","scene":"x"}]', 5));
+});

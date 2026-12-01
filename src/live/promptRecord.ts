@@ -119,6 +119,16 @@ export function recordFromPicks(f: PortraitForm, text: string, onlyMine: boolean
   return text.trim() ? mergeRecord(base, parseText('portrait', text, true)) : base;
 }
 
+/** A portrait built from an anchor photo: the photo decides how the person looks, so age, skin, hair and build picks are
+ *  left out. Only wardrobe, setting, lighting, framing, style and expression (plus the user's own words) are used. */
+export function recordForAnchoredPortrait(f: PortraitForm, text: string, seed: number): PromptRecord {
+  const base: PromptRecord = {
+    subject: `the person in image 1, wearing ${f.wardrobe}`,
+    action: '', setting: f.setting, lighting: f.lighting, style: f.style, camera: f.framing, mood: f.expression, seed,
+  };
+  return text.trim() ? mergeRecord(base, parseText('portrait', text, true)) : base;
+}
+
 export function recordFromText(kind: ImageKind, text: string, seed: number): PromptRecord {
   const p = parseText(kind, text);
   const rec: PromptRecord = { ...emptyFields(), ...p.fields, seed };
@@ -131,14 +141,17 @@ export function recordFromText(kind: ImageKind, text: string, seed: number): Pro
 
 const PEOPLE = /\b(man|woman|guy|person|people|boy|girl|student|professor|crowd|child|kid|teacher)\b/i;
 
-export function assemblePrompt(kind: ImageKind, r: PromptRecord): string {
+export function assemblePrompt(kind: ImageKind, r: PromptRecord, opts: { anchored?: boolean } = {}): string {
   const tail = (s: string, pre: string) => (s ? `${pre}${s}` : '');
   if (kind === 'portrait') {
-    return `${r.style || 'photorealistic photograph'} of ${r.subject || 'a fictional person'}${tail(r.action, ', ')}${tail(r.setting, ', in ')}${tail(r.lighting, ', ')}${tail(r.camera, ', ')}${r.mood ? `, ${r.mood} mood` : ''}. Synthetic person, no text, no logos.`;
+    const closing = opts.anchored ? 'No text, no logos.' : 'Synthetic person, no text, no logos.';
+    return `${r.style || 'photorealistic photograph'} of ${r.subject || 'a fictional person'}${tail(r.action, ', ')}${tail(r.setting, ', in ')}${tail(r.lighting, ', ')}${tail(r.camera, ', ')}${r.mood ? `, ${r.mood} mood` : ''}. ${closing}`;
   }
   const hasPeople = !!(r.subject || r.action) || PEOPLE.test(r.setting);
   const head = `${r.style || 'photorealistic'}${tail(r.camera, ', ')}: ${r.setting || 'an empty room'}${tail(r.subject, ', with ')}${tail(r.action, ', ')}${tail(r.lighting, ', ')}${r.mood ? `, ${r.mood} mood` : ''}.`;
-  return hasPeople ? `${head} No text, no logos.` : `${head} Empty foreground with open space in the center. No people, no text, no logos.`;
+  const wantsText = /\breads\b|"[^"]+"/i.test(Object.values(r).join(' '));
+  const noText = wantsText ? 'No logos.' : 'No text, no logos.';
+  return hasPeople ? `${head} ${noText}` : `${head} Empty foreground with open space in the center. No people, no text, no logos.`;
 }
 
 /** Short human label for a scene version (used in the UI and the Export bundle). */

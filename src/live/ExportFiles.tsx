@@ -6,7 +6,7 @@ import {
   type NavLike, type Outcome, type WinLike,
 } from './exporter';
 
-interface Item { id: string; role: string; label: string; src?: string; text?: string; mime: string }
+export interface Item { id: string; role: string; label: string; src?: string; text?: string; blob?: Blob; mime: string }
 
 const guessMime = (src: string): string => {
   const d = /^data:([^;,]+)/.exec(src);
@@ -16,7 +16,7 @@ const guessMime = (src: string): string => {
 
 const firstWords = (text: string, n = 4) => text.trim().split(/\s+/).slice(0, n).join(' ').replace(/[.,!?;:]+$/, '');
 
-function ExportRow({ item, title, format }: { item: Item; title: string; format: string }) {
+export function ExportRow({ item, title, format }: { item: Item; title: string; format: string }) {
   const [override, setOverride] = useState<string | null>(null);
   const [blob, setBlob] = useState<Blob | null>(null);
   const [outcome, setOutcome] = useState<Outcome | null>(null);
@@ -25,10 +25,10 @@ function ExportRow({ item, title, format }: { item: Item; title: string; format:
   useEffect(() => {
     let live = true;
     setBlob(null); setLoadError(null);
-    const make = item.text !== undefined ? Promise.resolve(new Blob([item.text], { type: item.mime })) : srcToBlob(item.src!);
+    const make = item.blob ? Promise.resolve(item.blob) : item.text !== undefined ? Promise.resolve(new Blob([item.text], { type: item.mime })) : srcToBlob(item.src!);
     make.then((b) => { if (live) setBlob(b); }).catch((e) => { if (live) setLoadError(e instanceof Error ? e.message : 'Could not prepare this file'); });
     return () => { live = false; };
-  }, [item.src, item.text, item.mime]);
+  }, [item.src, item.text, item.blob, item.mime]);
 
   const mime = blob?.type || item.mime;
   const ext = extForMime(mime);

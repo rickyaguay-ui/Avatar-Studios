@@ -5,10 +5,12 @@ import { Onboarding } from './studio/Onboarding';
 import { HelpButton, LiveWalkthrough } from './live/LiveGuide';
 import { IntroGate, INTRO_REPLAY_EVENT } from './live/LiveIntro';
 import { LiveAvatarStep } from './live/LiveAvatar';
+import { SlideshowStep } from './live/SlideshowStep';
+import { LIVE_STEPS } from './live/steps';
 
 function Shell() {
   const { s, d } = useStudio();
-  const Screen = { format: FormatStep, avatar: APP_MODE === 'live' ? LiveAvatarStep : AvatarStep, voice: VoiceStep, preview: PreviewStep, export: ExportStep, integrations: IntegrationsStep }[s.step];
+  const Screen = { format: FormatStep, avatar: APP_MODE === 'live' ? LiveAvatarStep : AvatarStep, voice: VoiceStep, preview: PreviewStep, slideshow: APP_MODE === 'live' ? SlideshowStep : PreviewStep, export: ExportStep, integrations: IntegrationsStep }[s.step];
   return (
     <div className="min-h-screen bg-ink-950 text-ink-50">
       <header className="relative border-b border-ink-700 bg-ink-900">
@@ -18,7 +20,7 @@ function Shell() {
             {APP_MODE === 'demo' ? 'Demo mode' : 'Live mode'}
           </span>
           <nav aria-label="Steps" className="flex flex-wrap gap-1 ml-auto">
-            {STEPS.map((st, i) => (
+            {(APP_MODE === 'live' ? LIVE_STEPS : STEPS).map((st, i) => (
               <button key={st.id} onClick={() => d({ t: 'step', step: st.id })} aria-current={s.step === st.id ? 'step' : undefined}
                 className={`px-3 py-1.5 rounded-md text-sm ${s.step === st.id ? 'bg-gold-400 text-ink-950 font-semibold' : 'text-ink-200 hover:bg-ink-800'}`}>
                 {i + 1}. {st.label}

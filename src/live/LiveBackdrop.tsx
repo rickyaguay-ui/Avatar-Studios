@@ -6,14 +6,15 @@ import { STARTER_BACKDROPS } from '../studio/starterAssets';
 import { useDictation } from './dictation';
 import { ImageEditor } from './ImageEditor';
 import { generateFirst, type ImageApi } from './imageActions';
-import { newSeed, recordFromText } from './promptRecord';
+import { emptyFields, newSeed, recordFromText } from './promptRecord';
 import { SCENE_CHIPS, cropToWidescreen } from './scene';
 
 /** Live-mode backdrop panel: describe a scene (typed or spoken), generate it, then edit it with the prompt fields,
  *  the Edit button and the refiners. The preloaded backdrops stay below as a fallback. Used in Format, Avatar and Preview. */
 export function LiveBackdropPanel() {
   const { s, d } = useStudio();
-  const [text, setText] = useState('');
+  const text = s.sceneDraft;
+  const setText = (v: string | ((p: string) => string)) => d({ t: 'sceneDraft', text: typeof v === 'function' ? v(s.sceneDraft) : v });
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<string | null>(null);
   const dict = useDictation((t) => setText((p) => ((p.trim() ? p.trimEnd() + ' ' : '') + t).slice(0, 400)));
@@ -24,7 +25,7 @@ export function LiveBackdropPanel() {
     if (!scene) { setMsg('Describe a scene first, or pick one of the quick scenes.'); return; }
     if (!provider.generateImage) { setMsg('Scene generation is not available here.'); return; }
     setBusy(true); setMsg(null);
-    const r = await generateFirst(provider as unknown as ImageApi, 'scene', recordFromText('scene', scene, newSeed()), cropToWidescreen);
+    const r = await generateFirst(provider as unknown as ImageApi, 'scene', (s.sceneFields ? { ...emptyFields(), ...s.sceneFields, seed: newSeed() } : recordFromText('scene', scene, newSeed())), cropToWidescreen, s.anchorOn ? s.anchor : null);
     setBusy(false);
     if (!r.ok) { setMsg(r.message); return; }
     d({ t: 'imgGen', kind: 'scene', version: { ...r.version, id: 0 } });

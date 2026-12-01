@@ -20,7 +20,8 @@ function shorten(s: string, n = 44) { return s.length > n ? `${s.slice(0, n - 1)
 export function userExample(base: FormatExample, script: string): FormatExample {
   const text = script.trim();
   if (!text) return base;
-  const sentences = (text.match(/[^.!?]+[.!?]*/g) ?? [text]).map((s) => s.trim()).filter(Boolean);
+  // Split where . ! or ? is followed by a space, so "2 a.m.?" and "AI/ML 1003." stay in one piece.
+  const sentences = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
   const total = Math.max(5, Math.round(text.split(/\s+/).length / 2.5));
   const chars = sentences.reduce((n, s) => n + s.length, 0) || 1;
   let acc = 0;
