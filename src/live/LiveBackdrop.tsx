@@ -3,14 +3,17 @@ import { provider } from '../services/provider';
 import { Button, Img, Panel } from '../studio/Media';
 import { useStudio } from '../studio/state';
 import { STARTER_BACKDROPS } from '../studio/starterAssets';
+import { BlanksForm } from './BlanksForm';
 import { useDictation } from './dictation';
 import { ImageEditor } from './ImageEditor';
 import { generateFirst, type ImageApi } from './imageActions';
-import { emptyFields, newSeed, recordFromText } from './promptRecord';
+import { newSeed, parseText, type Fields } from './promptRecord';
 import { SCENE_CHIPS, cropToWidescreen } from './scene';
+import { isEmptyBlanks, sceneRecordFromBlanks } from './templates';
 
-/** Live-mode backdrop panel: describe a scene (typed or spoken), generate it, then edit it with the prompt fields,
- *  the Edit button and the refiners. The preloaded backdrops stay below as a fallback. Used in Format, Avatar and Preview. */
+/** Live-mode scene panel: ONE generation for the whole picture. Say it in your own words (typed or spoken) and the fixed-rule parser
+ *  fills the blanks, or fill the blanks yourself; people come from your anchor photos ({me}, {professor}), the place from {place}.
+ *  Then edit the result with the prompt fields, the Edit button and the refiners. Used in Format, Avatar and Preview. */
 export function LiveBackdropPanel() {
   const { s, d } = useStudio();
   const text = s.sceneDraft;
@@ -19,20 +22,26 @@ export function LiveBackdropPanel() {
   const [msg, setMsg] = useState<string | null>(null);
   const dict = useDictation((t) => setText((p) => ((p.trim() ? p.trimEnd() + ' ' : '') + t).slice(0, 400)));
   const ai = !!s.backdropPrompt;
+  // The blanks are either what you filled in, or what the parser makes of your words (shown live, so nothing is hidden).
+  const blanks: Partial<Fields> = s.sceneFields ?? parseText('scene', text).fields;
 
   const generate = async () => {
-    const scene = text.trim();
-    if (!scene) { setMsg('Describe a scene first, or pick one of the quick scenes.'); return; }
+    if (isEmptyBlanks(blanks)) { setMsg('Describe the picture first, fill in the blanks, or pick a starter.'); return; }
     if (!provider.generateImage) { setMsg('Scene generation is not available here.'); return; }
     setBusy(true); setMsg(null);
-    const r = await generateFirst(provider as unknown as ImageApi, 'scene', (s.sceneFields ? { ...emptyFields(), ...s.sceneFields, seed: newSeed() } : recordFromText('scene', scene, newSeed())), cropToWidescreen, s.anchorOn ? s.anchor : null);
+    const { record, refs } = sceneRecordFromBlanks(blanks, s.anchors, s.anchorOn, newSeed(), s.anchorNotes);
+    const r = await generateFirst(provider as unknown as ImageApi, 'scene', record, cropToWidescreen, refs);
     setBusy(false);
     if (!r.ok) { setMsg(r.message); return; }
     d({ t: 'imgGen', kind: 'scene', version: { ...r.version, id: 0 } });
   };
 
   return (
-    <Panel title="Backdrop / scene">
+    <Panel title="Scene: one generation">
+      <p className="text-xs text-ink-400 mb-3">
+        The whole picture comes from one generation: the people (from your anchor photos), the place and the look together. Say it in your own words and the blanks fill in,
+        or fill in the blanks yourself.
+      </p>
       <label className="flex flex-col gap-1 text-sm text-ink-50 font-semibold">
         Describe your scene
         <textarea value={text} onChange={(e) => setText(e.target.value.slice(0, 400))} rows={3} spellCheck lang="en-US" autoCapitalize="sentences"
@@ -41,7 +50,7 @@ export function LiveBackdropPanel() {
       </label>
       <div className="flex flex-wrap items-center gap-2 mt-2">
         {dict.supported && <Button onClick={dict.toggle}>{dict.listening ? 'Stop mic' : 'Mic: speak your scene'}</Button>}
-        <Button onClick={() => setText('')} disabled={!text}>Clear</Button>
+        <Button onClick={() => setText('')} disabled={!text && !s.sceneFields}>Clear</Button>
         {dict.listening && <span role="status" className="text-xs text-gold-300">Listening... speak now.</span>}
         <span className="text-xs text-ink-400">{text.length} / 400</span>
       </div>
@@ -52,7 +61,16 @@ export function LiveBackdropPanel() {
             className="px-2.5 py-1 rounded-full text-xs border border-ink-600 text-ink-200 hover:bg-ink-800 hover:border-gold-500">{c.label}</button>
         ))}
       </div>
-      <div className="flex items-center gap-3 mt-3">
+
+      <div className="mt-4">
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+          <span className="text-sm font-semibold text-ink-50">Fill in the blanks <span className="text-[11px] font-normal text-ink-400">{s.sceneFields ? '(your edits)' : '(made from your words)'}</span></span>
+          {s.sceneFields && <button className="text-[11px] underline text-ink-200" onClick={() => d({ t: 'sceneFields', fields: null })}>Fill them from my words again</button>}
+        </div>
+        <BlanksForm value={blanks} onChange={(next) => d({ t: 'sceneFields', fields: next })} idPrefix="scene" />
+      </div>
+
+      <div className="flex items-center gap-3 mt-4">
         <Button primary disabled={busy} onClick={generate}>{busy ? 'Generating...' : s.images.scene ? 'Generate a new scene' : 'Generate scene'}</Button>
         <span className="text-xs text-ink-400">Widescreen, takes a few seconds.</span>
       </div>

@@ -1,12 +1,16 @@
 // Slideshow builder: data model and the pure logic around it (no browser, no network), so it can be tested.
 // A deck is an ordered list of slides. Each slide has an on-screen caption, a narration line, a scene description for
 // the picture, and a timing. One locked style (and optionally one anchor photo) keeps every picture in the same look.
+import { FINAL_SLIDES } from './finalDeck';
+import { PERSONAL_STARTERS } from './personal';
+import type { Fields } from './promptRecord';
 
 export interface Slide {
   id: string;
   caption: string;           // on-screen text, shown as a band on the picture
   narration: string;         // spoken by the narrator voice; also the speaker notes in the .pptx
-  scene: string;             // what the picture shows
+  scene: string;             // what the picture shows, in plain words
+  fields: Partial<Fields> | null; // the picture as fill-in-the-blanks (with {me}, {professor}, {place} names); when set, it is what gets generated
   image: string | null;      // generated picture (data URL), 16:9
   seed: number;
   durationMs: number;        // how long the slide stays up (longer if the narration is longer)
@@ -48,10 +52,10 @@ export function defaultDurationMs(narration: string): number {
   return Math.min(12000, Math.max(3500, Math.round(words * 380 + 800)));
 }
 
-export function newSlide(p: Partial<Pick<Slide, 'caption' | 'narration' | 'scene' | 'seed'>> = {}): Slide {
+export function newSlide(p: Partial<Pick<Slide, 'caption' | 'narration' | 'scene' | 'seed' | 'fields'>> = {}): Slide {
   const narration = clip(p.narration ?? '', LIMITS.narration);
   return {
-    id: newSlideId(), caption: clip(p.caption ?? '', LIMITS.caption), narration, scene: clip(p.scene ?? '', LIMITS.scene),
+    id: newSlideId(), caption: clip(p.caption ?? '', LIMITS.caption), narration, scene: clip(p.scene ?? '', LIMITS.scene), fields: p.fields ?? null,
     image: null, seed: p.seed ?? 0, durationMs: defaultDurationMs(narration), audio: null, audioMs: null,
   };
 }
@@ -86,7 +90,7 @@ export function slidePrompt(deck: Deck, slide: Pick<Slide, 'scene'>, anchored: b
   const scene = slide.scene.trim().replace(/[.\s]+$/, '');
   const text = WANTS_TEXT.test(scene) ? 'No logos.' : 'No text, no logos.';
   if (anchored) {
-    return `Image 1 shows the real person this picture is about: keep exactly the same face, hair, facial hair and glasses. ` +
+    return `Image 1 shows the real person this picture is about: keep exactly the same face, hair and facial hair as in the photo, so the new picture looks like them.` +
       `${deck.style}, medium shot: ${scene}, with the person from image 1 in the scene. ${text}`;
   }
   return `${deck.style}, wide shot: ${scene}. ${text}`;
@@ -94,10 +98,18 @@ export function slidePrompt(deck: Deck, slide: Pick<Slide, 'scene'>, anchored: b
 
 /* ---------------- starter decks and the no-AI outline ---------------- */
 
-export interface OutlineItem { caption: string; narration: string; scene: string }
+export interface OutlineItem { caption: string; narration: string; scene: string; fields?: Partial<Fields> }
 export interface StarterDeck { id: string; name: string; blurb: string; style: string; items: OutlineItem[] }
 
 export const STARTER_DECKS: StarterDeck[] = [
+  {
+    id: 'final-presentation', name: 'Final presentation (9 slides)', blurb: 'Follows the AIML 1003 final talk: opening, problem and prototype, learning process, future. The professor goes from photorealistic to avatar, one step per slide. Uses your anchor photos.', style: STYLE_CHOICES[0].text,
+    items: FINAL_SLIDES.map((p) => ({ caption: p.caption, narration: p.narration, scene: p.sentence, fields: p.fields })),
+  },
+  {
+    id: 'my-presentation', name: 'My presentation', blurb: 'Professor, me, Rose State and the project: one generation each, each with its own narration. Uses your anchor photos.', style: STYLE_CHOICES[0].text,
+    items: PERSONAL_STARTERS.map((p) => ({ caption: p.caption, narration: p.narration, scene: p.sentence, fields: p.fields })),
+  },
   {
     id: 'finals-story', name: 'Finals day story', blurb: 'Student life: from a late-night deadline to presenting in class.', style: STYLE_CHOICES[0].text,
     items: [

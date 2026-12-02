@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Button } from '../studio/Media';
+import { BlanksForm } from './BlanksForm';
+import { parseText, type Fields } from './promptRecord';
 import { LIMITS, MAX_SLIDE_MS, MIN_SLIDE_MS, type Slide } from './slides';
 
 /** A seconds box that only applies its value when you leave it, so typing "1" on the way to "12" is not clamped to the minimum. */
@@ -31,13 +33,14 @@ function MiniButton({ onClick, disabled, label, children }: { onClick: () => voi
 }
 
 export interface SlideCardProps {
-  slide: Slide; index: number; total: number; busy: boolean; voiceBusy: boolean; error: string | null; anchored: boolean;
+  slide: Slide; index: number; total: number; busy: boolean; voiceBusy: boolean; error: string | null;
+  anchoredWith: string[]; lookDefault: string; onFields: (f: Partial<Fields> | null) => void;
   onPatch: (patch: Partial<Slide>) => void; onMove: (dir: -1 | 1) => void; onDelete: () => void;
   onImage: () => void; onVoice: () => void;
 }
 
 /** One slide in the builder: its picture, caption, narration, scene description and timing. */
-export function SlideCard({ slide, index, total, busy, voiceBusy, error, anchored, onPatch, onMove, onDelete, onImage, onVoice }: SlideCardProps) {
+export function SlideCard({ slide, index, total, busy, voiceBusy, error, anchoredWith, lookDefault, onFields, onPatch, onMove, onDelete, onImage, onVoice }: SlideCardProps) {
   const n = index + 1;
   return (
     <li className="rounded-lg border border-ink-700 bg-ink-800 p-3 flex flex-col sm:flex-row gap-3" data-testid={`slide-card-${n}`}>
@@ -45,8 +48,8 @@ export function SlideCard({ slide, index, total, busy, voiceBusy, error, anchore
         {slide.image
           ? <img src={slide.image} alt={`Slide ${n} picture`} className="w-full aspect-video object-cover rounded-md border border-ink-700" />
           : <div className="w-full aspect-video rounded-md border border-dashed border-ink-600 flex items-center justify-center text-xs text-ink-400 text-center p-2">{busy ? 'Generating...' : 'No picture yet'}</div>}
-        <Button onClick={onImage} disabled={busy || !slide.scene.trim()}>{busy ? 'Generating...' : slide.image ? 'New picture' : 'Generate picture'}</Button>
-        {anchored && <span className="text-[10px] text-gold-300">Uses your anchor photo</span>}
+        <Button onClick={onImage} disabled={busy || !(slide.fields || slide.scene.trim())}>{busy ? 'Generating...' : slide.image ? 'New picture' : 'Generate picture'}</Button>
+        {anchoredWith.length > 0 && <span className="text-[10px] text-gold-300" data-testid={`slide-anchors-${n}`}>One generation from your {anchoredWith.join(' + ')} photo{anchoredWith.length > 1 ? 's' : ''}</span>}
       </div>
 
       <div className="flex-1 min-w-0 flex flex-col gap-2">
@@ -67,11 +70,21 @@ export function SlideCard({ slide, index, total, busy, voiceBusy, error, anchore
             onChange={(e) => onPatch({ narration: e.target.value, audio: null, audioMs: null })}
             className="bg-ink-900 border border-ink-600 rounded px-2 py-1.5 text-sm text-ink-50" />
         </label>
-        <label className="text-[11px] text-ink-400 flex flex-col gap-0.5">Picture ({slide.scene.length}/{LIMITS.scene})
-          <textarea value={slide.scene} rows={2} maxLength={LIMITS.scene} spellCheck lang="en-US" onChange={(e) => onPatch({ scene: e.target.value })}
-            placeholder="What is in the picture? People, place, light, mood."
-            className="bg-ink-900 border border-ink-600 rounded px-2 py-1.5 text-sm text-ink-50" />
-        </label>
+        {slide.fields ? (
+          <details className="rounded-md border border-ink-700 bg-ink-900 p-2" data-testid={`slide-blanks-${n}`}>
+            <summary className="text-[11px] text-gold-300 cursor-pointer">Picture: fill in the blanks (who, doing what, where, light, look, camera, mood)</summary>
+            <p className="text-[11px] text-ink-400 mt-1">{slide.scene}</p>
+            <div className="mt-2"><BlanksForm value={slide.fields} onChange={(f) => onFields(f)} idPrefix={`slide${n}`} defaults={{ style: lookDefault }} /></div>
+            <button className="text-[11px] underline text-ink-200 mt-2" onClick={() => onFields(null)}>Back to plain words</button>
+          </details>
+        ) : (
+          <label className="text-[11px] text-ink-400 flex flex-col gap-0.5">Picture ({slide.scene.length}/{LIMITS.scene})
+            <textarea value={slide.scene} rows={2} maxLength={LIMITS.scene} spellCheck lang="en-US" onChange={(e) => onPatch({ scene: e.target.value })}
+              placeholder="What is in the picture? People, place, light, mood."
+              className="bg-ink-900 border border-ink-600 rounded px-2 py-1.5 text-sm text-ink-50" />
+            <button className="self-start text-[11px] underline text-ink-200 mt-0.5" onClick={() => onFields(parseText('scene', slide.scene).fields)} disabled={!slide.scene.trim()}>Break it into blanks</button>
+          </label>
+        )}
         <div className="flex flex-wrap items-end gap-3">
           <SecondsField ms={slide.durationMs} onCommit={(ms) => onPatch({ durationMs: ms })} label="Time on screen" />
           <Button onClick={onVoice} disabled={voiceBusy || !slide.narration.trim()}>{voiceBusy ? 'Making voice...' : slide.audio ? 'Remake narration' : 'Make narration'}</Button>
