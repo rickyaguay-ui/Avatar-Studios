@@ -1,6 +1,7 @@
 // Orchestration for generating and editing images. The api and the crop are injected so this is testable without a browser.
 import type { EditImageRequest, GenerateImageRequest, ImageResult } from '../services/provider';
 import type { Result } from '../types';
+import { refRule, type Ref } from './anchors';
 import type { ImageVersion } from './history';
 import { assemblePrompt, type ImageKind, type PromptRecord } from './promptRecord';
 
@@ -23,34 +24,34 @@ async function fit(kind: ImageKind, r: ImageResult, crop: Crop): Promise<string>
   return kind === 'scene' && square ? crop(r.imageUrl) : r.imageUrl;
 }
 
-/* ---------------- anchor photo ---------------- */
+/* ---------------- anchor photos (reference images) ---------------- */
 
-export const ANCHOR_RULE = 'Image 1 shows the real person this picture is about: keep exactly the same face, hair, facial hair and glasses.';
+/** True when there are reference photos to generate from. One generation, all of them as "image 1", "image 2", ... */
+export const wantsAnchor = (refs?: Ref[] | null): boolean => !!refs && refs.length > 0;
 
-/** An anchor photo is used where a person is in the picture: always for portraits, for scenes only when the record has a subject or action. */
-export const wantsAnchor = (kind: ImageKind, record: PromptRecord, anchor?: string | null): boolean =>
-  !!anchor && (kind === 'portrait' || !!(record.subject || record.action));
-
-export function anchoredPrompt(kind: ImageKind, record: PromptRecord): string {
-  const base = assemblePrompt(kind, record, { anchored: true });
-  return kind === 'portrait' ? `${ANCHOR_RULE} ${base}` : `${ANCHOR_RULE} They appear in this scene. ${base}`;
+/** Reference rules first (what each image is), then the assembled prompt, whose blanks already say "image 1", "image 2". */
+export function anchoredPrompt(kind: ImageKind, record: PromptRecord, refs: Ref[]): string {
+  return `${refRule(refs)} ${assemblePrompt(kind, record, { anchored: true })}`;
 }
 
-/** FLUX.2 klein in multi-reference mode: the anchor photo is image 1, the prompt describes the new picture. */
-function generateAnchored(api: ImageApi, kind: ImageKind, record: PromptRecord, anchor: string): Promise<Result<ImageResult>> {
+/** FLUX.2 klein in multi-reference mode: the anchor photos are the input images, the prompt describes the new picture. */
+function generateAnchored(api: ImageApi, kind: ImageKind, record: PromptRecord, refs: Ref[]): Promise<Result<ImageResult>> {
   const { width, height } = SIZES[kind];
-  return api.editImage({ prompt: anchoredPrompt(kind, record), image: anchor, images: [anchor], seed: record.seed, width, height });
+  const images = refs.map((r) => r.url);
+  return api.editImage({ prompt: anchoredPrompt(kind, record, refs), image: images[0], images, seed: record.seed, width, height });
 }
+
+const names = (refs: Ref[]) => refs.map((r) => r.role).join(' + ');
 
 /* ---------------- generate, regenerate, edit ---------------- */
 
-/** First version of an image: generated from the assembled prompt with the record's seed (from the anchor photo when one is given). */
-export async function generateFirst(api: ImageApi, kind: ImageKind, record: PromptRecord, crop: Crop, anchor?: string | null): Promise<ActionResult> {
+/** First version of an image: generated from the assembled prompt with the record's seed (from the anchor photos when given). */
+export async function generateFirst(api: ImageApi, kind: ImageKind, record: PromptRecord, crop: Crop, refs?: Ref[] | null): Promise<ActionResult> {
   const { width, height } = SIZES[kind];
-  if (wantsAnchor(kind, record, anchor)) {
-    const a = await generateAnchored(api, kind, record, anchor!);
-    if (!a.ok) return { ok: false, message: `Could not use your anchor photo: ${a.message}` };
-    return { ok: true, version: { url: a.data.imageUrl, record, label: 'Original (from your photo)', method: 'generate' }, note: `Generated from your anchor photo with ${a.data.model ?? 'FLUX.2 klein'}.` };
+  if (wantsAnchor(refs)) {
+    const a = await generateAnchored(api, kind, record, refs!);
+    if (!a.ok) return { ok: false, message: `Could not use your anchor photos: ${a.message}` };
+    return { ok: true, version: { url: a.data.imageUrl, record, label: `Original (from ${names(refs!)})`, method: 'generate', refs: refs! }, note: `One generation from your anchor photos (${names(refs!)}) with ${a.data.model ?? 'FLUX.2 klein'}.` };
   }
   const r = await api.generateImage({ kind, prompt: assemblePrompt(kind, record), seed: record.seed, width, height });
   if (!r.ok) return { ok: false, message: r.message };
@@ -58,13 +59,13 @@ export async function generateFirst(api: ImageApi, kind: ImageKind, record: Prom
   return { ok: true, version: { url, record, label: 'Original', method: 'generate' }, note: `Generated with ${r.data.model ?? 'FLUX'}.` };
 }
 
-/** Regenerates from the (possibly hand-edited) fields with the SAME seed. Uses the anchor photo again when one is given. */
-export async function regenerate(api: ImageApi, kind: ImageKind, record: PromptRecord, label: string, crop: Crop, anchor?: string | null): Promise<ActionResult> {
+/** Regenerates from the (possibly hand-edited) fields with the SAME seed. Uses the same anchor photos again when given. */
+export async function regenerate(api: ImageApi, kind: ImageKind, record: PromptRecord, label: string, crop: Crop, refs?: Ref[] | null): Promise<ActionResult> {
   const { width, height } = SIZES[kind];
-  if (wantsAnchor(kind, record, anchor)) {
-    const a = await generateAnchored(api, kind, record, anchor!);
-    if (!a.ok) return { ok: false, message: `Could not use your anchor photo: ${a.message}` };
-    return { ok: true, version: { url: a.data.imageUrl, record, label, method: 'seed' }, note: `Regenerated from your fields and your anchor photo with seed ${record.seed}.` };
+  if (wantsAnchor(refs)) {
+    const a = await generateAnchored(api, kind, record, refs!);
+    if (!a.ok) return { ok: false, message: `Could not use your anchor photos: ${a.message}` };
+    return { ok: true, version: { url: a.data.imageUrl, record, label, method: 'seed', refs: refs! }, note: `Regenerated from your fields and your anchor photos with seed ${record.seed}.` };
   }
   const r = await api.generateImage({ kind, prompt: assemblePrompt(kind, record), seed: record.seed, width, height });
   if (!r.ok) return { ok: false, message: r.message };
@@ -77,19 +78,20 @@ export async function regenerate(api: ImageApi, kind: ImageKind, record: PromptR
  * regenerates from the merged fields with the SAME seed. The record is the merged one either way.
  */
 export async function applyChange(
-  api: ImageApi, kind: ImageKind, current: { url: string; record: PromptRecord }, merged: PromptRecord,
-  instruction: string, label: string, crop: Crop, anchor?: string | null,
+  api: ImageApi, kind: ImageKind, current: { url: string; record: PromptRecord; refs?: Ref[] }, merged: PromptRecord,
+  instruction: string, label: string, crop: Crop,
 ): Promise<ActionResult> {
   const { width, height } = SIZES[kind];
+  const refs = current.refs;
   const edit = await api.editImage({ prompt: instruction, image: current.url, seed: current.record.seed, width, height });
   if (edit.ok) {
-    return { ok: true, version: { url: edit.data.imageUrl, record: merged, label, method: 'edit' }, note: `Edited the image itself with ${edit.data.model ?? 'FLUX.2 klein'}; the rest of the picture was kept.` };
+    return { ok: true, version: { url: edit.data.imageUrl, record: merged, label, method: 'edit', refs }, note: `Edited the image itself with ${edit.data.model ?? 'FLUX.2 klein'}; the rest of the picture was kept.` };
   }
-  const regen = wantsAnchor(kind, merged, anchor)
-    ? await generateAnchored(api, kind, merged, anchor!)
+  const regen = wantsAnchor(refs)
+    ? await generateAnchored(api, kind, merged, refs!)
     : await api.generateImage({ kind, prompt: assemblePrompt(kind, merged), seed: merged.seed, width, height });
   if (!regen.ok) return { ok: false, message: `The edit failed (${edit.message}) and so did the same-seed regeneration (${regen.message}).` };
   const url = await fit(kind, regen.data, crop);
   const honored = regen.data.seedHonored ? 'with the same seed' : 'from your fields (this model ignores the seed, so the composition may shift)';
-  return { ok: true, version: { url, record: merged, label, method: 'seed' }, note: `Image editing was unavailable, so I regenerated ${honored}.` };
+  return { ok: true, version: { url, record: merged, label, method: 'seed', refs }, note: `Image editing was unavailable, so I regenerated ${honored}.` };
 }

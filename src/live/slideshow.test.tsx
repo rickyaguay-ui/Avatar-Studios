@@ -7,15 +7,15 @@ import {
   slidePrompt, slideSeed, slideTimeMs, slidesFromOutline, templateOutline, updateSlide, LIMITS,
 } from './slides';
 import { ANCHOR_MAX_PX, fitWithin, validateAnchorFile } from './anchor';
-import { ANCHOR_RULE, anchoredPrompt, applyChange, generateFirst, regenerate, wantsAnchor, type ImageApi } from './imageActions';
+import { anchoredPrompt, applyChange, generateFirst, regenerate, wantsAnchor, type ImageApi } from './imageActions';
+import { refRule, type Ref } from './anchors';
 import { assemblePrompt, emptyFields, recordForAnchoredPortrait, type PromptRecord } from './promptRecord';
 import { DEFAULT_FORM } from './portraitOptions';
-import { generateNarration, generateSlideImage, narrationChars } from './slideActions';
+import { generateNarration, narrationChars } from './slideActions';
 import { frameAt, pickVideoMime, timeline, wrapLines } from './slideVideo';
 import { LIVE_STEPS } from './steps';
-import { STEPS, StudioProvider, makeInitial, makeReducer } from '../studio/state';
+import { STEPS, StudioProvider } from '../studio/state';
 import { SlideshowStep } from './SlideshowStep';
-import { AnchorPanel } from './AnchorPanel';
 import { SlidePlayer } from './SlidePlayer';
 import { GUIDE, WELCOME } from './guide';
 
@@ -23,13 +23,15 @@ const deck = { ...DEFAULT_DECK, seed: 100 };
 const ok = (imageUrl: string, extra = {}) => ({ ok: true as const, data: { imageUrl, ...extra } });
 const record = (over: Partial<PromptRecord> = {}): PromptRecord => ({ ...emptyFields(), setting: 'a classroom', style: 'photorealistic', seed: 5, ...over });
 const crop = async (u: string) => `cropped:${u}`;
+const ME: Ref = { role: 'me', url: 'data:image/jpeg;base64,ME' };
+const PROF: Ref = { role: 'professor', url: 'data:image/jpeg;base64,PROF' };
 
 /* ---------------- slides: model and pure logic ---------------- */
 
 test('a new slide is clipped to the limits and gets a timing from its narration', () => {
   const s = newSlide({ caption: 'c'.repeat(200), narration: 'word '.repeat(100), scene: 's'.repeat(500) });
   assert.equal(s.caption.length, LIMITS.caption); assert.equal(s.narration.length, LIMITS.narration); assert.equal(s.scene.length, LIMITS.scene);
-  assert.equal(s.image, null); assert.equal(s.audio, null);
+  assert.equal(s.image, null); assert.equal(s.audio, null); assert.equal(s.fields, null);
   assert.equal(defaultDurationMs(''), 4000);
   assert.equal(defaultDurationMs('one two three'), 3500);            // floor
   assert.equal(defaultDurationMs('w '.repeat(100)), 12000);          // ceiling
@@ -70,9 +72,10 @@ test('slide prompts: locked style first; with an anchor, image 1 is the person; 
 });
 
 test('starter decks and the fixed template outline are complete and within limits', () => {
-  assert.equal(STARTER_DECKS.length, 2);
+  assert.equal(STARTER_DECKS.length, 4);
+  assert.deepEqual(STARTER_DECKS.map((d) => d.id), ['final-presentation', 'my-presentation', 'finals-story', 'how-it-works']);
   for (const sd of STARTER_DECKS) {
-    assert.ok(sd.items.length >= 5 && sd.items.length <= MAX_SLIDES, sd.id);
+    assert.ok(sd.items.length >= 4 && sd.items.length <= MAX_SLIDES, sd.id);
     for (const it of sd.items) {
       assert.ok(it.caption.length <= LIMITS.caption && it.narration.length <= LIMITS.narration && it.scene.length <= LIMITS.scene, `${sd.id}: ${it.caption}`);
       assert.ok(it.caption && it.narration && it.scene);
@@ -84,8 +87,8 @@ test('starter decks and the fixed template outline are complete and within limit
     assert.match(out[0].narration, /my AI class project/);
     assert.equal(out[out.length - 1].caption, 'Thank you', 'always ends on the closing slide');
   }
-  const slides = slidesFromOutline(STARTER_DECKS[0].items, deck);
-  assert.equal(slides.length, STARTER_DECKS[0].items.length);
+  const slides = slidesFromOutline(STARTER_DECKS[2].items, deck);
+  assert.equal(slides.length, STARTER_DECKS[2].items.length);
   assert.equal(slides[1].seed, slideSeed(deck, 1));
   assert.equal(hasAnyContent([]), false); assert.equal(hasAnyContent(slides), true);
 });
@@ -99,7 +102,7 @@ test('runSequential does one job at a time, in order, and can be stopped', async
   assert.equal(stopped, 2);
 });
 
-/* ---------------- anchor photo ---------------- */
+/* ---------------- anchor photo files ---------------- */
 
 test('anchor file checks and shrinking', () => {
   assert.match(validateAnchorFile({ type: 'image/heic', size: 5000 })!, /JPEG, PNG or WebP/);
@@ -115,16 +118,16 @@ test('with an anchor photo, portraits ignore the age/skin/hair/build picks and s
   const rec = recordForAnchoredPortrait({ ...DEFAULT_FORM, wardrobe: 'a blazer' }, '', 9);
   assert.equal(rec.subject, 'the person in image 1, wearing a blazer');
   assert.doesNotMatch(JSON.stringify(rec), /light brown skin|short dark hair|average build/);
-  const p = anchoredPrompt('portrait', rec);
-  assert.ok(p.startsWith(ANCHOR_RULE)); assert.doesNotMatch(p, /Synthetic person/); assert.match(p, /of the person in image 1/);
+  const p = anchoredPrompt('portrait', rec, [PROF]);
+  assert.ok(p.startsWith(refRule([PROF]))); assert.doesNotMatch(p, /Synthetic person/); assert.match(p, /of the person in image 1/);
   assert.match(assemblePrompt('portrait', rec), /Synthetic person/, 'without the anchor option the old wording is unchanged');
 });
 
-test('an anchor is used for portraits, and for scenes only when a person is in them', () => {
-  assert.equal(wantsAnchor('portrait', record(), 'x'), true);
-  assert.equal(wantsAnchor('scene', record(), 'x'), false);
-  assert.equal(wantsAnchor('scene', record({ subject: 'a student' }), 'x'), true);
-  assert.equal(wantsAnchor('scene', record({ subject: 'a student' }), null), false);
+test('anchored generation happens only when there are reference photos', () => {
+  assert.equal(wantsAnchor([ME]), true);
+  assert.equal(wantsAnchor([]), false);
+  assert.equal(wantsAnchor(null), false);
+  assert.equal(wantsAnchor(undefined), false);
 });
 
 function fakeApi() {
@@ -136,51 +139,41 @@ function fakeApi() {
   return { api, calls };
 }
 
-test('generateFirst and regenerate send the anchor as image 1 through the edit route, with the same seed', async () => {
+test('generateFirst and regenerate send the reference photos as image 1, image 2 through the edit route, with the same seed', async () => {
   const { api, calls } = fakeApi();
-  const person = record({ subject: 'a student', seed: 77 });
-  const r = await generateFirst(api, 'scene', person, crop, 'data:image/jpeg;base64,ANCHOR');
+  const person = record({ subject: 'the person in image 1 and the professor in image 2', seed: 77 });
+  const r = await generateFirst(api, 'scene', person, crop, [ME, PROF]);
   assert.ok(r.ok); assert.equal(calls[0].fn, 'edit');
-  assert.deepEqual(calls[0].req.images, ['data:image/jpeg;base64,ANCHOR']); assert.equal(calls[0].req.seed, 77);
-  assert.match(calls[0].req.prompt, /^Image 1 shows the real person/);
-  assert.equal(r.ok && r.version.label, 'Original (from your photo)');
-  await regenerate(api, 'scene', person, 'Edited fields', crop, 'data:image/jpeg;base64,ANCHOR');
+  assert.deepEqual(calls[0].req.images, [ME.url, PROF.url]); assert.equal(calls[0].req.image, ME.url); assert.equal(calls[0].req.seed, 77);
+  assert.match(calls[0].req.prompt, /^Image 1 shows the person: .* Image 2 shows the professor:/);
+  assert.equal(r.ok && r.version.label, 'Original (from me + professor)');
+  assert.deepEqual(r.ok && r.version.refs, [ME, PROF], 'the picture remembers which photos made it');
+  await regenerate(api, 'scene', person, 'Edited fields', crop, [ME, PROF]);
   assert.equal(calls[1].fn, 'edit');
-  // no anchor, or a scene with nobody in it: the normal text-to-image route, unchanged
-  await generateFirst(api, 'scene', record(), crop, 'data:image/jpeg;base64,ANCHOR');
+  // no references: the normal text-to-image route, unchanged
+  await generateFirst(api, 'scene', record(), crop, []);
   await generateFirst(api, 'portrait', record(), crop, null);
   assert.deepEqual(calls.slice(2).map((c) => c.fn), ['gen', 'gen']);
 });
 
 test('if the anchored call fails the user is told so; no silent fallback that would lose the face', async () => {
   const api: ImageApi = { generateImage: async () => ok('x'), editImage: async () => ({ ok: false, code: 'error', message: 'busy' }) };
-  const r = await generateFirst(api, 'portrait', record(), crop, 'data:image/jpeg;base64,ANCHOR');
-  assert.deepEqual(r, { ok: false, message: 'Could not use your anchor photo: busy' });
+  const r = await generateFirst(api, 'portrait', record(), crop, [ME]);
+  assert.deepEqual(r, { ok: false, message: 'Could not use your anchor photos: busy' });
 });
 
-test('applyChange: a normal edit still uses the current image; the same-seed fallback keeps the anchor', async () => {
+test('applyChange: a normal edit still uses the current image; the same-seed fallback keeps the picture\'s own reference photos', async () => {
   const calls: string[] = [];
   const failEdit: ImageApi = {
     generateImage: async () => { calls.push('gen'); return ok('G', { width: 1024, height: 576 }); },
     editImage: async (req) => { calls.push(req.images ? 'anchored-edit' : 'edit'); return req.images ? ok('A') : { ok: false, code: 'error', message: 'down' }; },
   };
-  const cur = { url: 'CURRENT', record: record({ subject: 'a student' }) };
-  const r = await applyChange(failEdit, 'scene', cur, cur.record, 'make it brighter', 'Refine', crop, 'ANCHOR');
+  const cur = { url: 'CURRENT', record: record({ subject: 'a student' }), refs: [ME] };
+  const r = await applyChange(failEdit, 'scene', cur, cur.record, 'make it brighter', 'Refine', crop);
   assert.deepEqual(calls, ['edit', 'anchored-edit']);
-  assert.ok(r.ok);
-});
-
-test('generateSlideImage: anchored -> edit route with image 1; otherwise text-to-image, square results cropped to 16:9', async () => {
-  const { api, calls } = fakeApi();
-  const slide = { scene: 'a student at a desk', seed: 11 };
-  const a = await generateSlideImage(api, deck, slide, 'ANCHOR', crop);
-  assert.ok(a.ok && a.anchored); assert.deepEqual(calls[0].req.images, ['ANCHOR']); assert.equal(calls[0].req.width, 1024); assert.equal(calls[0].req.height, 576);
-  const off = await generateSlideImage(api, { ...deck, withPerson: false }, slide, 'ANCHOR', crop);
-  assert.ok(off.ok && !off.anchored); assert.equal(calls[1].fn, 'gen'); assert.equal(calls[1].req.kind, 'scene');
-  const square: ImageApi = { generateImage: async () => ok('SQ', { width: 1024, height: 1024 }), editImage: async () => ok('x') };
-  const sq = await generateSlideImage(square, deck, slide, null, crop);
-  assert.ok(sq.ok && sq.image === 'cropped:SQ');
-  assert.deepEqual(await generateSlideImage(api, deck, { scene: '  ', seed: 1 }, null, crop), { ok: false, message: 'Describe the picture for this slide first.' });
+  assert.ok(r.ok && r.version.refs?.length === 1);
+  const plain = await applyChange(failEdit, 'scene', { url: 'C', record: record() }, record(), 'x', 'Refine', crop);
+  assert.ok(plain.ok); assert.equal(calls[calls.length - 1], 'gen', 'a picture with no references falls back to plain text-to-image');
 });
 
 test('narration: an empty line is refused; otherwise the voice service is asked once with the chosen voice', async () => {
@@ -221,21 +214,7 @@ test('caption wrapping breaks on spaces and never loses a word', () => {
   assert.deepEqual(wrapLines(measure, '   ', 100), []);
 });
 
-/* ---------------- state, steps and screens ---------------- */
-
-test('state: the anchor turns on when set and off when removed; the toggle cannot turn on with no photo; slides and deck update', () => {
-  const r = makeReducer(true);
-  let s = makeInitial(true);
-  assert.equal(s.anchor, null); assert.equal(s.slides.length, 0); assert.ok(s.deck.style);
-  s = r(s, { t: 'anchorOn', on: true }); assert.equal(s.anchorOn, false);
-  s = r(s, { t: 'anchor', url: 'data:image/jpeg;base64,X' }); assert.equal(s.anchorOn, true);
-  s = r(s, { t: 'anchorOn', on: false }); assert.equal(s.anchorOn, false);
-  s = r(s, { t: 'anchorOn', on: true }); assert.equal(s.anchorOn, true);
-  s = r(s, { t: 'anchor', url: null }); assert.deepEqual([s.anchor, s.anchorOn], [null, false]);
-  s = r(s, { t: 'deck', patch: { style: 'watercolor' } }); assert.equal(s.deck.style, 'watercolor'); assert.equal(s.deck.withPerson, true);
-  const slides = [newSlide({ caption: 'a' })];
-  s = r(s, { t: 'slides', slides }); assert.equal(s.slides, slides);
-});
+/* ---------------- steps and screens ---------------- */
 
 test('Live has a Slideshow step after Preview; Demo\'s step list is unchanged', () => {
   assert.deepEqual(LIVE_STEPS.map((x) => x.id), ['format', 'avatar', 'voice', 'preview', 'slideshow', 'export', 'integrations']);
@@ -247,21 +226,14 @@ test('Live has a Slideshow step after Preview; Demo\'s step list is unchanged', 
 
 const render = (el: React.ReactElement) => renderToStaticMarkup(createElement(StudioProvider, null, el));
 
-test('the Slideshow screen shows the anchor upload, starter slideshows, the outline writer, the look and an empty slide list', () => {
+test('the Slideshow screen shows the starter decks, the outline writer, the look and an empty slide list (the anchor photos live in the bar above every screen)', () => {
   const html = render(createElement(SlideshowStep));
-  assert.match(html, /Anchor photo \(optional\)/); assert.match(html, /data-testid="anchor-input"/);
-  assert.match(html, /Starter slideshows/); assert.match(html, /Finals day story/); assert.match(html, /How Avatar Studios works/);
+  assert.match(html, /Starter slideshows/); assert.match(html, /Final presentation \(9 slides\)/); assert.match(html, /My presentation/); assert.match(html, /Finals day story/); assert.match(html, /How Avatar Studios works/);
   assert.match(html, /Write the outline/); assert.match(html, /Look \(locked for every slide\)/);
   assert.match(html, /data-testid="slides-empty"/); assert.match(html, /Nothing to play yet/);
   assert.match(html, /Build PowerPoint \(\.pptx\)/); assert.match(html, /Generate at least one picture to export/);
-  assert.doesNotMatch(html, /data-testid="anchor-status"/);
-});
-
-test('the anchor panel asks for permission before a chosen photo can be used', () => {
-  const html = render(createElement(AnchorPanel));
-  assert.match(html, /never saved/);
-  assert.match(html, /accept="image\/jpeg,image\/png,image\/webp"/);
-  assert.doesNotMatch(html, /anchor-consent/, 'the permission tick only appears once a photo is chosen');
+  assert.doesNotMatch(html, /data-testid="anchor-input/, 'one anchor bar for the whole app, not one per screen');
+  assert.match(html, /Add anchor photos \(the bar at the top of every screen\)/);
 });
 
 test('the player says so when nothing has a picture, and shows the caption band when one does', () => {

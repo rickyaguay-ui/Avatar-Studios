@@ -5,6 +5,8 @@ import { FORMAT_ORDER } from '../services/examples';
 import { newHistory, pushVersion, undo as undoH, redo as redoH, useVersion, currentVersion, type ImageHistory, type ImageVersion } from '../live/history';
 import { describeRecord, newSeed, type Fields, type ImageKind } from '../live/promptRecord';
 import { DEFAULT_DECK, type Deck, type Slide } from '../live/slides';
+import type { ShowcaseId } from '../live/showcase';
+import { DEFAULT_NAMES, anyAnchor, emptyAnchors, type AnchorRole, type Anchors, type Names, type Notes } from '../live/anchors';
 
 // 'slideshow' is a Live-only step: Demo's STEPS list never includes it, so Demo never shows it.
 export type StepId = 'format' | 'avatar' | 'voice' | 'preview' | 'slideshow' | 'export' | 'integrations';
@@ -13,7 +15,7 @@ export const STEPS: { id: StepId; label: string }[] = [
   { id: 'preview', label: 'Preview' }, { id: 'export', label: 'Export' }, { id: 'integrations', label: 'Integrations' },
 ];
 
-interface State {
+export interface State {
   step: StepId; format: FormatId; host: HostId;
   avatars: Record<FormatId, AvatarConfig>;
   portrait: string | null;     // chosen portrait URL (preloaded or generated)
@@ -28,10 +30,15 @@ interface State {
   squareMode: SquareMode;      // Live mode: what the small square in the frame shows
   squareUrl: string | null;    // Live mode: a separately generated avatar for the small square
   images: Record<ImageKind, ImageHistory | null>; // Live mode: version history of the generated portrait and scene
-  anchor: string | null;       // Live mode: the uploaded anchor photo (shrunk JPEG data URL); never persisted
-  anchorOn: boolean;           // Live mode: use the anchor photo in new generations
+  anchors: Anchors;            // Live mode: uploaded anchor photos by role (me, professor, place, extra), shrunk JPEG data URLs; never persisted
+  anchorOn: boolean;           // Live mode: use the anchor photos in new generations
+  anchorNotes: Notes;          // Live mode: what you say about each photo ("clean-shaven, short dark hair"); added to that photo's reference rule
+  names: Names;                // Live mode: how the narration refers to you and your professor
   deck: Deck;                  // Live mode: slideshow look (locked style, seed, person in every slide)
   slides: Slide[];             // Live mode: the slideshow
+  showcase: Record<ShowcaseId, Slide[]>; // Live mode: the two "My presentation" decks (professor, me), generated from the anchor photos
+  showcaseSel: ShowcaseId | null;        // Live mode: which deck's card is open in My presentation
+  showcaseRun: { id: ShowcaseId; done: number; total: number; label: string } | null; // Live mode: a deck is being generated now
 }
 export type SquareMode = 'mine' | 'other' | 'none';
 export type Action =
@@ -40,8 +47,10 @@ export type Action =
   | { t: 'square'; mode: SquareMode; url?: string | null }
   | { t: 'imgGen'; kind: ImageKind; version: ImageVersion } | { t: 'imgEdit'; kind: ImageKind; version: ImageVersion }
   | { t: 'imgUndo'; kind: ImageKind } | { t: 'imgRedo'; kind: ImageKind } | { t: 'imgUse'; kind: ImageKind; index: number }
-  | { t: 'anchor'; url: string | null } | { t: 'anchorOn'; on: boolean }
-  | { t: 'deck'; patch: Partial<Deck> } | { t: 'slides'; slides: Slide[] };
+  | { t: 'anchor'; role: AnchorRole; url: string | null } | { t: 'anchorOn'; on: boolean } | { t: 'anchorNote'; role: AnchorRole; text: string } | { t: 'names'; patch: Partial<Names> }
+  | { t: 'sceneFields'; fields: Partial<Fields> | null }
+  | { t: 'deck'; patch: Partial<Deck> } | { t: 'slides'; slides: Slide[] }
+  | { t: 'showcase'; id: ShowcaseId; slides: Slide[] } | { t: 'showcaseSel'; id: ShowcaseId | null } | { t: 'showcaseRun'; run: State['showcaseRun'] };
 
 /** Live mode has ONE avatar for every format; Demo keeps its per-format examples. */
 export function makeInitial(live: boolean): State {
@@ -49,7 +58,8 @@ export function makeInitial(live: boolean): State {
     FORMAT_ORDER.map((f) => [f, structuredClone(provider.getExample(live ? FORMAT_ORDER[0] : f).avatar)]),
   ) as Record<FormatId, AvatarConfig>;
   return { step: 'format', format: 'tiktok', host: 'mesa', avatars, portrait: null, voiceId: null, backdrop: null, walkthrough: true, script: '', sceneDraft: '', sceneFields: null, backdropPrompt: null, customized: false, squareMode: 'mine', squareUrl: null, images: { portrait: null, scene: null },
-    anchor: null, anchorOn: false, deck: { ...DEFAULT_DECK, seed: newSeed() }, slides: [] };
+    anchors: emptyAnchors(), anchorOn: false, anchorNotes: {}, names: { ...DEFAULT_NAMES }, deck: { ...DEFAULT_DECK, seed: newSeed() }, slides: [],
+    showcase: { professor: [], me: [] }, showcaseSel: null, showcaseRun: null };
 }
 
 /** Applies a history change and keeps the in-use portrait/scene in step with the current version. */
@@ -84,11 +94,17 @@ export function makeReducer(live: boolean) {
     case 'walkthrough': return { ...s, walkthrough: a.open };
     case 'sceneDraft': return s.sceneDraft === a.text && !a.fields === !s.sceneFields ? s : { ...s, sceneDraft: a.text, sceneFields: a.fields ?? null };
     case 'script': return s.script === a.text ? s : { ...s, script: a.text };
-    // Setting a photo turns it on; removing it turns it off. Toggling only changes whether new generations use it.
-    case 'anchor': return { ...s, anchor: a.url, anchorOn: !!a.url };
-    case 'anchorOn': return { ...s, anchorOn: a.on && !!s.anchor };
+    // Adding a photo turns anchors on; removing the last one turns them off. Toggling only changes whether new generations use them.
+    case 'anchor': { const anchors = { ...s.anchors, [a.role]: a.url }; return { ...s, anchors, anchorOn: a.url ? true : s.anchorOn && anyAnchor(anchors) }; }
+    case 'anchorOn': return { ...s, anchorOn: a.on && anyAnchor(s.anchors) };
+    case 'anchorNote': return { ...s, anchorNotes: { ...s.anchorNotes, [a.role]: a.text.slice(0, 120) } };
+    case 'names': return { ...s, names: { ...s.names, ...a.patch } };
+    case 'sceneFields': return { ...s, sceneFields: a.fields };
     case 'deck': return { ...s, deck: { ...s.deck, ...a.patch } };
     case 'slides': return { ...s, slides: a.slides };
+    case 'showcase': return { ...s, showcase: { ...s.showcase, [a.id]: a.slides } };
+    case 'showcaseSel': return { ...s, showcaseSel: a.id };
+    case 'showcaseRun': return { ...s, showcaseRun: a.run };
   }
   };
 }
@@ -97,8 +113,8 @@ const initial = makeInitial(APP_MODE === 'live');
 const reducer = makeReducer(APP_MODE === 'live');
 
 const Ctx = createContext<{ s: State; d: React.Dispatch<Action> } | null>(null);
-export function StudioProvider({ children }: { children: ReactNode }) {
-  const [s, d] = useReducer(reducer, initial);
+export function StudioProvider({ children, init }: { children?: ReactNode; init?: State }) {
+  const [s, d] = useReducer(reducer, init ?? initial);
   const v = useMemo(() => ({ s, d }), [s]);
   return <Ctx.Provider value={v}>{children}</Ctx.Provider>;
 }

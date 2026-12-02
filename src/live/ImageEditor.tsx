@@ -40,7 +40,7 @@ export function ImageEditor({ kind }: { kind: ImageKind }) {
   };
   const go = async (merged: PromptRecord, instruction: string, label: string) => {
     setBusy(true); setNote(null);
-    commit(await applyChange(api, kind, cur, merged, instruction, label, cropToWidescreen, s.anchorOn ? s.anchor : null));
+    commit(await applyChange(api, kind, cur, merged, instruction, label, cropToWidescreen));
   };
 
   const submitChange = () => {
@@ -55,7 +55,7 @@ export function ImageEditor({ kind }: { kind: ImageKind }) {
   };
   const fromFields = async () => {
     setBusy(true); setNote(null);
-    commit(await regenerate(api, kind, { ...cur.record, ...draft }, 'Edited fields', cropToWidescreen, s.anchorOn ? s.anchor : null));
+    commit(await regenerate(api, kind, { ...cur.record, ...draft }, 'Edited fields', cropToWidescreen, cur.refs));
   };
 
   return (
