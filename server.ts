@@ -10,7 +10,7 @@ import crypto from 'crypto';
 dotenv.config();
 
 const app = express();
-const port = 3000;
+const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '50mb' }));
 
@@ -35,14 +35,7 @@ function getGenAI(): GoogleGenAI {
     if (!apiKey) {
       console.warn('Warning: GEMINI_API_KEY is not set. API calls will return an error until configured.');
     }
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    aiClient = new GoogleGenAI({ apiKey });
   }
   return aiClient;
 }
@@ -461,8 +454,8 @@ app.post('/api/generate-image', async (req, res) => {
 
     const ai = getGenAI();
 
-    // Use gemini-3.1-flash-image-preview per requirement
-    const targetModel = requestedModel || 'gemini-3.1-flash-image-preview';
+    // Use GEMINI_IMAGE_MODEL (default: gemini-3.1-flash-image, Nano Banana 2)
+    const targetModel = requestedModel || process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image';
 
     // Parse source image (if editing) or reference image (if style anchoring)
     const activeImageInput = sourceImageUrl || referenceImageUrl;
@@ -759,58 +752,77 @@ app.post('/api/transcribe-audio', async (req, res) => {
   }
 });
 
-// 4. Veo 3 Video Generation (veo-3.1-fast-generate-preview)
-// Text-to-Video & Image-to-Video animation
+// 4. Video Generation using Gemini Omni Flash (Interactions API)
+const VIDEO_MODEL = process.env.GEMINI_VIDEO_MODEL || 'gemini-omni-1.1-flash';
+
 app.post('/api/generate-video', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'Gemini API key not configured. Add GEMINI_API_KEY to your .env file.',
+      code: 'not_configured',
+    });
+  }
+
   try {
     const {
       prompt = 'Slow cinematic camera pan across a quiet green valley at sunrise',
       imageUrl,
       aspectRatio = '16:9',
       resolution = '720p',
-    } = req.body;
+    } = req.body ?? {};
 
     const ai = getGenAI();
     const validAspectRatio = aspectRatio === '9:16' ? '9:16' : '16:9';
+    const validResolution = resolution === '1080p' ? '1080p' : resolution === '360p' ? '360p' : '720p';
 
-    const config: any = {
-      numberOfVideos: 1,
-      resolution: resolution === '1080p' ? '1080p' : '720p',
-      aspectRatio: validAspectRatio,
-    };
-
-    let operation;
-    if (imageUrl) {
-      const parsedImage = await parseImageToPart(imageUrl);
-      if (parsedImage?.inlineData) {
-        operation = await (ai.models as any).generateVideos({
-          model: 'veo-3.1-fast-generate-preview',
-          prompt: prompt || 'Animate this scene with smooth cinematic camera motion',
-          image: {
-            imageBytes: parsedImage.inlineData.data,
-            mimeType: parsedImage.inlineData.mimeType,
+    const parsedImage = imageUrl ? await parseImageToPart(imageUrl) : null;
+    const textPrompt = String(prompt || 'Animate this scene with smooth cinematic camera motion').trim();
+    const input: any = parsedImage?.inlineData
+      ? [
+          {
+            type: 'image',
+            data: parsedImage.inlineData.data,
+            mime_type: parsedImage.inlineData.mimeType,
           },
-          config,
-        });
-      }
-    }
+          { type: 'text', text: textPrompt },
+        ]
+      : textPrompt;
 
-    if (!operation) {
-      operation = await (ai.models as any).generateVideos({
-        model: 'veo-3.1-fast-generate-preview',
-        prompt,
-        config,
+    const interaction = await ai.interactions.create({
+      model: VIDEO_MODEL,
+      input,
+      response_format: {
+        type: 'video',
+        aspect_ratio: validAspectRatio,
+        resolution: validResolution,
+        delivery: 'inline',
+      },
+    });
+
+    const v = interaction.output_video;
+    if (!v?.data && !v?.uri) {
+      return res.status(502).json({
+        error: `No video returned from ${VIDEO_MODEL} (status: ${interaction.status})`,
+        status: interaction.status,
       });
     }
 
+    const videoUrl = v.data
+      ? `data:${v.mime_type || 'video/mp4'};base64,${v.data}`
+      : v.uri;
+
     res.json({
-      operationName: operation.name,
+      videoUrl,
+      interactionId: interaction.id,
+      model: VIDEO_MODEL,
       aspectRatio: validAspectRatio,
+      resolution: validResolution,
     });
   } catch (error: any) {
-    console.error('Veo Video Generation Error:', error);
-    res.status(500).json({
-      error: error?.message || 'Failed to initiate video generation',
+    console.error('Gemini Video Generation Error:', error);
+    const status = typeof error?.status === 'number' && error.status >= 400 && error.status < 600 ? error.status : 500;
+    res.status(status).json({
+      error: error?.message || 'Failed to generate video',
     });
   }
 });
@@ -867,6 +879,11 @@ app.post('/api/video-download', async (req, res) => {
     }
 
     res.setHeader('Content-Type', 'video/mp4');
+    if (videoRes.body) {
+      const { Readable } = await import('node:stream');
+      Readable.fromWeb(videoRes.body as any).pipe(res);
+      return;
+    }
     const arrayBuffer = await videoRes.arrayBuffer();
     res.send(Buffer.from(arrayBuffer));
   } catch (error: any) {

@@ -25,3 +25,12 @@ export const LIVE_INTEGRATIONS: LiveIntegration[] = [
     envVars: 'ELEVENLABS_API_KEY',
   },
 ];
+
+/** Shown on the Integrations page only when the server reports `gemini: true` (a GEMINI_API_KEY is configured). */
+export const GEMINI_INTEGRATION: LiveIntegration = {
+  id: 'gemini',
+  name: 'Google Gemini (Images & Video)',
+  powers: 'Portrait generation (Nano Banana 2) and AI video clips from slide pictures (Gemini Omni Flash).',
+  how: "The browser calls this app's server, and the server calls Google's Gemini API with your GEMINI_API_KEY (falling back to Cloudflare FLUX if needed).",
+  envVars: 'GEMINI_API_KEY',
+};

@@ -3,14 +3,14 @@ import { provider } from '../services/provider';
 import { Button, Panel } from '../studio/Media';
 import { useStudio } from '../studio/state';
 import { ELEVEN_VOICES } from '../studio/voices';
-import { AnchorPanel } from './AnchorPanel';
 import { ExportRow } from './ExportFiles';
 import type { ImageApi } from './imageActions';
 import { newSeed } from './promptRecord';
 import { buildImageZip, buildPptx, PPTX_MIME } from './pptx';
 import { cropToWidescreen } from './scene';
 import { SlideCard } from './SlideCard';
-import { audioDurationMs, generateNarration, generateSlideImage, narrationChars, type SpeakApi } from './slideActions';
+import { ANCHOR_ROLES, anyAnchor, applyNames, primaryPerson } from './anchors';
+import { audioDurationMs, generateNarration, generateSlideImage, narrationChars, planSlide, type SpeakApi } from './slideActions';
 import { SlidePlayer } from './SlidePlayer';
 import { recordSlideshow } from './slideVideo';
 import {
@@ -28,17 +28,24 @@ interface BuiltFiles { pptx?: Blob; zip?: Blob; video?: { blob: Blob; mime: stri
 export function SlideshowStep() {
   const { s, d } = useStudio();
   const { slides, deck } = s;
-  const anchor = s.anchorOn ? s.anchor : null;
+  const ctx = { anchors: s.anchors, on: s.anchorOn, notes: s.anchorNotes };
   const slidesRef = useRef(slides);
   slidesRef.current = slides;
   const stop = useRef(false);
 
   const [busy, setBusy] = useState<Record<string, boolean>>({});
   const [voiceBusy, setVoiceBusy] = useState<Record<string, boolean>>({});
+  const [videoBusy, setVideoBusy] = useState<Record<string, boolean>>({});
+  const [slideVideos, setSlideVideos] = useState<Record<string, string>>({});
+  const [geminiOn, setGeminiOn] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
   const [bulk, setBulk] = useState<{ what: string; done: number; total: number } | null>(null);
   const [note, setNote] = useState<string | null>(null);
   const [narrationOn, setNarrationOn] = useState(true);
+
+  useEffect(() => {
+    provider.getIntegrationStatus().then((r) => { if (r.ok) setGeminiOn(!!r.data.gemini); }).catch(() => {});
+  }, []);
 
   const [topic, setTopic] = useState('');
   const [audience, setAudience] = useState(AUDIENCES[0]);
@@ -72,7 +79,9 @@ export function SlideshowStep() {
   const pickStarter = (id: string) => {
     const sd = STARTER_DECKS.find((x) => x.id === id);
     if (!sd) return;
-    if (load(sd.items, sd.style)) setOutlineMsg({ text: `Loaded "${sd.name}". Edit any slide, then generate the pictures.` });
+    // the names typed in the anchor bar go into the narration lines
+    const items = sd.items.map((it) => ({ ...it, narration: applyNames(it.narration, s.names) }));
+    if (load(items, sd.style)) setOutlineMsg({ text: `Loaded "${sd.name}". Edit any slide, then generate the pictures.` });
   };
   const writeOutline = async () => {
     if (!topic.trim()) { setOutlineMsg({ text: 'Type what the slideshow is about first.', warn: true }); return; }
@@ -94,7 +103,7 @@ export function SlideshowStep() {
     const cur = slidesRef.current[idx];
     const seed = reroll || !cur.seed ? (reroll ? newSeed() : slideSeed(deck, idx)) : cur.seed;
     setBusy((b) => ({ ...b, [id]: true })); setErrors((e) => { const { [id]: _, ...rest } = e; return rest; });
-    const r = await generateSlideImage(provider as unknown as ImageApi, deck, { scene: cur.scene, seed }, anchor, cropToWidescreen);
+    const r = await generateSlideImage(provider as unknown as ImageApi, deck, { scene: cur.scene, seed, fields: cur.fields }, ctx, cropToWidescreen);
     setBusy((b) => ({ ...b, [id]: false }));
     if (!r.ok) { setErrors((e) => ({ ...e, [id]: r.message })); return false; }
     patch(id, { image: r.image, seed });
@@ -124,6 +133,20 @@ export function SlideshowStep() {
     const ms = await audioDurationMs(r.data.audioUrl, cur.narration);
     setVoiceBusy((b) => ({ ...b, [id]: false }));
     patch(id, { audio: r.data.audioUrl, audioMs: ms });
+    return true;
+  };
+  const genVideo = async (id: string): Promise<boolean> => {
+    const cur = slidesRef.current.find((x) => x.id === id);
+    if (!cur?.image || !provider.generateVideo) return false;
+    setVideoBusy((b) => ({ ...b, [id]: true }));
+    setErrors((e) => { const { [id]: _, ...rest } = e; return rest; });
+    const prompt = cur.scene.trim()
+      ? `Animate this scene smoothly while preserving the exact person and composition: ${cur.scene.trim()}`
+      : 'Animate this scene with smooth, subtle cinematic motion while preserving the exact person and composition.';
+    const r = await provider.generateVideo({ prompt, imageUrl: cur.image, aspectRatio: '16:9', resolution: '720p' });
+    setVideoBusy((b) => ({ ...b, [id]: false }));
+    if (!r.ok) { setErrors((e) => ({ ...e, [id]: r.message })); return false; }
+    setSlideVideos((v) => ({ ...v, [id]: r.data.videoUrl }));
     return true;
   };
   const genAllVoices = async () => {
@@ -164,8 +187,6 @@ export function SlideshowStep() {
 
   return (
     <div className="flex flex-col gap-6" data-testid="slideshow-step">
-      <AnchorPanel />
-
       <div className="grid lg:grid-cols-2 gap-6 items-start">
         <Panel title="1. Start your slideshow">
           <div className="flex flex-col gap-4">
@@ -213,16 +234,17 @@ export function SlideshowStep() {
             <input value={deck.style} onChange={(e) => d({ t: 'deck', patch: { style: e.target.value.slice(0, 200) } })} data-testid="deck-style"
               className="bg-ink-800 border border-ink-600 rounded px-3 py-2 text-sm text-ink-50" />
           </label>
-          {s.anchor ? (
+          {anyAnchor(s.anchors) ? (
             <label className="flex items-start gap-2 text-sm text-ink-50 mt-3">
               <input type="checkbox" className="mt-1" checked={deck.withPerson && s.anchorOn} disabled={!s.anchorOn}
                 onChange={(e) => d({ t: 'deck', patch: { withPerson: e.target.checked } })} data-testid="deck-person" />
-              <span>Put the person from my anchor photo in every slide{!s.anchorOn && <em className="text-ink-400"> (turn on "Use my photo" above)</em>}</span>
+              <span>Put my first person photo in every plain-words slide{!s.anchorOn && <em className="text-ink-400"> (turn on "Use them in new generations" above)</em>}
+                <em className="block text-[11px] text-ink-400 not-italic">Slides filled in as blanks choose their own photos with {'{me}'}, {'{professor}'} and {'{place}'}.</em></span>
             </label>
           ) : (
-            <p className="text-xs text-ink-400 mt-3">Upload an anchor photo above to put the same person in every slide. Without one, slides are generated from the descriptions alone.</p>
+            <p className="text-xs text-ink-400 mt-3">Add anchor photos (the bar at the top of every screen) to put the same people and place in your slides. Without them, slides are generated from the descriptions alone.</p>
           )}
-          <p className="text-xs text-ink-400 mt-3">Every slide uses this style and the same deck seed family, so the pictures look like one set. "New picture" on a slide re-rolls just that one.</p>
+          <p className="text-xs text-ink-400 mt-3">This style is used by every slide whose own Look blank is empty, so the pictures look like one set. "New picture" on a slide re-rolls just that one.</p>
         </Panel>
       </div>
 
@@ -235,9 +257,11 @@ export function SlideshowStep() {
           <ol className="flex flex-col gap-3" aria-label="Slides" data-testid="slides-list">
             {slides.map((sl, i) => (
               <SlideCard key={sl.id} slide={sl} index={i} total={slides.length} busy={!!busy[sl.id]} voiceBusy={!!voiceBusy[sl.id]} error={errors[sl.id] ?? null}
-                anchored={!!anchor && deck.withPerson}
+                anchoredWith={planSlide(deck, sl, ctx).refs.map((r) => ANCHOR_ROLES.find((x) => x.id === r.role)!.label)}
+                lookDefault={deck.style} onFields={(f) => patch(sl.id, { fields: f })}
                 onPatch={(p) => patch(sl.id, p)} onMove={(dir) => setSlides(moveSlide(slidesRef.current, i, dir))} onDelete={() => setSlides(removeSlide(slidesRef.current, sl.id))}
-                onImage={() => void genImage(sl.id, !!sl.image)} onVoice={() => void genVoice(sl.id)} />
+                onImage={() => void genImage(sl.id, !!sl.image)} onVoice={() => void genVoice(sl.id)}
+                geminiOn={geminiOn} videoBusy={!!videoBusy[sl.id]} videoUrl={slideVideos[sl.id] ?? null} onVideo={() => void genVideo(sl.id)} />
             ))}
           </ol>
         )}

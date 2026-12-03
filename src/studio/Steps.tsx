@@ -14,7 +14,7 @@ import integrations from '../demo/bundles/integrations.json';
 import { userExample } from '../live/neutral';
 import { SQUARE_LABELS, resolveNarrator } from '../live/narrator';
 import { NarratorBadge, SquarePicker } from '../live/NarratorPanel';
-import { LIVE_INTEGRATIONS } from '../live/integrations';
+import { GEMINI_INTEGRATION, LIVE_INTEGRATIONS } from '../live/integrations';
 import { LiveBackdropPanel } from '../live/LiveBackdrop';
 import { ExportFiles, SaveImages } from '../live/ExportFiles';
 import { StarterPicker } from '../live/StarterPicker';
@@ -407,9 +407,10 @@ export function IntegrationsStep() {
   const [err, setErr] = useState<string | null>(null);
   const demo = APP_MODE === 'demo';
   // Demo reads the Demo bundle untouched. Live uses its own cards (Cloudflare FLUX images + ElevenLabs voice).
+  const liveCards = status?.gemini ? [...LIVE_INTEGRATIONS, GEMINI_INTEGRATION] : LIVE_INTEGRATIONS;
   const cards: { id: string; name: string; powers: string; how: string; envVar: string }[] = APP_MODE === 'demo'
     ? (integrations as IntegrationInfo[])
-    : LIVE_INTEGRATIONS.map((c) => ({ id: c.id, name: c.name, powers: c.powers, how: c.how, envVar: c.envVars }));
+    : liveCards.map((c) => ({ id: c.id, name: c.name, powers: c.powers, how: c.how, envVar: c.envVars }));
   useEffect(() => {
     if (demo) return;
     provider.getIntegrationStatus().then((r) => (r.ok ? setStatus(r.data) : setErr(r.message)));

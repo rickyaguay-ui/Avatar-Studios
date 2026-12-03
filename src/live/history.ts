@@ -1,5 +1,6 @@
 // Version history for one generated image. Nothing is ever deleted: edits append, Undo/Redo walk the path the user took,
 // and "Use this one" jumps to any earlier version.
+import type { Ref } from './anchors';
 import type { PromptRecord } from './promptRecord';
 
 export interface ImageVersion {
@@ -8,6 +9,7 @@ export interface ImageVersion {
   record: PromptRecord;
   label: string;                         // "Original", "Edit: add a professor", "Refine: Closer shot"
   method: 'generate' | 'edit' | 'seed';  // generated, true image edit, or same-seed regeneration
+  refs?: Ref[];                          // the anchor photos this picture was generated from (image 1, image 2, ...)
 }
 
 export interface ImageHistory { versions: ImageVersion[]; current: number; undo: number[]; redo: number[] }

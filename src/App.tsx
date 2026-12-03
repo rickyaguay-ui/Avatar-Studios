@@ -6,9 +6,10 @@ import { HelpButton, LiveWalkthrough } from './live/LiveGuide';
 import { IntroGate, INTRO_REPLAY_EVENT } from './live/LiveIntro';
 import { LiveAvatarStep } from './live/LiveAvatar';
 import { SlideshowStep } from './live/SlideshowStep';
+import { AnchorBar } from './live/AnchorPanel';
 import { LIVE_STEPS } from './live/steps';
 
-function Shell() {
+export function Shell() {
   const { s, d } = useStudio();
   const Screen = { format: FormatStep, avatar: APP_MODE === 'live' ? LiveAvatarStep : AvatarStep, voice: VoiceStep, preview: PreviewStep, slideshow: APP_MODE === 'live' ? SlideshowStep : PreviewStep, export: ExportStep, integrations: IntegrationsStep }[s.step];
   return (
@@ -33,7 +34,7 @@ function Shell() {
           {APP_MODE === 'live' && <HelpButton />}
         </div>
       </header>
-      <main className="max-w-6xl mx-auto px-4 py-6"><Screen /></main>
+      <main className="max-w-6xl mx-auto px-4 py-6">{APP_MODE === 'live' && <AnchorBar />}<Screen /></main>
       {s.walkthrough && (APP_MODE === 'demo' ? <Onboarding /> : <LiveWalkthrough />)}
       {APP_MODE === 'live' && <IntroGate />}
     </div>
