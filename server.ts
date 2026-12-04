@@ -5,13 +5,27 @@ import http from 'http';
 import { GoogleGenAI, Modality } from '@google/genai';
 import { WebSocketServer, WebSocket } from 'ws';
 import dotenv from 'dotenv';
+import crypto from 'crypto';
 
 dotenv.config();
 
 const app = express();
-const port = 3000;
+const port = Number(process.env.PORT) || 3000;
 
 app.use(express.json({ limit: '50mb' }));
+
+// Optional shared access code for the hosted Live deployment. Skipped when APP_ACCESS_CODE is unset.
+function sha256(v: string): Buffer {
+  return crypto.createHash('sha256').update(v).digest();
+}
+app.use('/api', (req, res, next) => {
+  const expected = process.env.APP_ACCESS_CODE;
+  if (!expected) return next();
+  if (req.method === 'GET' && req.path === '/integrations/status') return next();
+  const sent = req.get('x-access-code') || '';
+  if (crypto.timingSafeEqual(sha256(sent), sha256(expected))) return next();
+  return res.status(401).json({ error: 'Access code required' });
+});
 
 // Lazy GoogleGenAI initialization
 let aiClient: GoogleGenAI | null = null;
@@ -21,14 +35,7 @@ function getGenAI(): GoogleGenAI {
     if (!apiKey) {
       console.warn('Warning: GEMINI_API_KEY is not set. API calls will return an error until configured.');
     }
-    aiClient = new GoogleGenAI({
-      apiKey,
-      httpOptions: {
-        headers: {
-          'User-Agent': 'aistudio-build',
-        },
-      },
-    });
+    aiClient = new GoogleGenAI({ apiKey });
   }
   return aiClient;
 }
@@ -286,23 +293,88 @@ function cloudflareConfigured(): boolean {
   return !!(process.env.CLOUDFLARE_ACCOUNT_ID && process.env.CLOUDFLARE_API_TOKEN);
 }
 
-async function generateWithCloudflare(prompt: string): Promise<string> {
-  const account = process.env.CLOUDFLARE_ACCOUNT_ID;
-  const token = process.env.CLOUDFLARE_API_TOKEN;
-  const resp = await fetch(
-    `https://api.cloudflare.com/client/v4/accounts/${account}/ai/run/@cf/black-forest-labs/flux-1-schnell`,
-    {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt: prompt.slice(0, 2048), steps: 4 }),
-    },
-  );
+const CF_SCHNELL = '@cf/black-forest-labs/flux-1-schnell';
+// FLUX.2 klein (Workers AI, Cloudflare-hosted): supports width/height, seed and a reference image for true editing.
+// FLUX schnell's REST schema rejects seed, width and height, so it is only the fallback.
+const CF_KLEIN = '@cf/black-forest-labs/flux-2-klein-4b';
+
+function cfUrl(model: string): string {
+  return `https://api.cloudflare.com/client/v4/accounts/${process.env.CLOUDFLARE_ACCOUNT_ID}/ai/run/${model}`;
+}
+
+function clampDim(n: unknown, fallback: number): number {
+  const v = typeof n === 'number' && Number.isFinite(n) ? Math.round(n / 16) * 16 : fallback;
+  return Math.min(1536, Math.max(256, v));
+}
+
+function clampSeed(n: unknown): number | undefined {
+  return typeof n === 'number' && Number.isInteger(n) && n >= 0 && n <= 2147483647 ? n : undefined;
+}
+
+function toDataUrl(b64: string): string {
+  const mime = b64.startsWith('iVBOR') ? 'image/png' : 'image/jpeg';
+  return `data:${mime};base64,${b64}`;
+}
+
+function dataUrlToBlob(dataUrl: string): Blob | null {
+  const m = /^data:(image\/(?:jpeg|png|webp));base64,([A-Za-z0-9+/=]+)$/.exec(dataUrl);
+  if (!m) return null;
+  return new Blob([Buffer.from(m[2], 'base64')], { type: m[1] });
+}
+
+const MAX_REFERENCE_IMAGES = 4; // FLUX.2 klein 4B on Workers AI takes up to 4 input images
+
+/** FLUX.2 klein: text-to-image, or true image editing / multi-reference when `image` / `images` (data URLs) are given.
+ *  Image 1 is input_image_0, image 2 is input_image_1, and so on (the prompt can say "image 1", "image 2"). */
+async function cloudflareKlein(opts: { prompt: string; width: number; height: number; seed?: number; image?: string; images?: string[] }): Promise<string> {
+  const fd = new FormData();
+  fd.append('prompt', opts.prompt.slice(0, 2048));
+  fd.append('width', String(opts.width));
+  fd.append('height', String(opts.height));
+  if (opts.seed !== undefined) fd.append('seed', String(opts.seed));
+  const refs = opts.images?.length ? opts.images : opts.image ? [opts.image] : [];
+  if (refs.length > MAX_REFERENCE_IMAGES) throw new Error(`At most ${MAX_REFERENCE_IMAGES} reference images are supported`);
+  refs.forEach((ref, i) => {
+    const blob = dataUrlToBlob(ref);
+    if (!blob) throw new Error('Each reference image must be a JPEG, PNG or WebP data URL');
+    fd.append(`input_image_${i}`, blob, 'input');
+  });
+  const resp = await fetch(cfUrl(CF_KLEIN), { method: 'POST', headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}` }, body: fd });
   const json: any = await resp.json().catch(() => null);
-  if (!resp.ok || !json?.result?.image) {
-    const msg = json?.errors?.[0]?.message || `HTTP ${resp.status}`;
-    throw new Error(`Cloudflare image generation failed: ${msg}`);
+  if (!resp.ok || !json?.result?.image) throw new Error(`FLUX.2 klein failed: ${json?.errors?.[0]?.message || `HTTP ${resp.status}`}`);
+  return toDataUrl(json.result.image);
+}
+
+/** FLUX.1 schnell: the original free model. Square only, no seed. */
+async function cloudflareSchnell(prompt: string): Promise<string> {
+  const resp = await fetch(cfUrl(CF_SCHNELL), {
+    method: 'POST',
+    headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ prompt: prompt.slice(0, 2048), steps: 4 }),
+  });
+  const json: any = await resp.json().catch(() => null);
+  if (!resp.ok || !json?.result?.image) throw new Error(`Cloudflare image generation failed: ${json?.errors?.[0]?.message || `HTTP ${resp.status}`}`);
+  return toDataUrl(json.result.image);
+}
+
+export interface CfImage { imageUrl: string; model: 'flux-2-klein-4b' | 'flux-1-schnell'; width: number; height: number; seed?: number; seedHonored: boolean }
+
+/** Portraits and scenes: klein first (seed + exact size), schnell as the fallback. */
+async function generateCloudflareImage(opts: { prompt: string; width?: number; height?: number; seed?: number }): Promise<CfImage> {
+  const width = clampDim(opts.width, 1024);
+  const height = clampDim(opts.height, 1024);
+  try {
+    const imageUrl = await cloudflareKlein({ prompt: opts.prompt, width, height, seed: opts.seed });
+    return { imageUrl, model: 'flux-2-klein-4b', width, height, seed: opts.seed, seedHonored: opts.seed !== undefined };
+  } catch (err: any) {
+    console.warn('FLUX.2 klein failed, falling back to FLUX.1 schnell:', err?.message || err);
+    const imageUrl = await cloudflareSchnell(opts.prompt);
+    return { imageUrl, model: 'flux-1-schnell', width: 1024, height: 1024, seedHonored: false };
   }
-  return `data:image/jpeg;base64,${json.result.image}`;
+}
+
+async function generateWithCloudflare(prompt: string): Promise<string> {
+  return (await generateCloudflareImage({ prompt })).imageUrl;
 }
 
 function isGeminiAccessError(err: any): boolean {
@@ -333,11 +405,15 @@ app.post('/api/generate-image', async (req, res) => {
     const hasImage = !!(req.body?.sourceImageUrl || req.body?.referenceImageUrl);
     if (hasImage) console.log('Cloudflare FLUX is text-only: ignoring the reference/source image.');
     const started = Date.now();
-    const imageUrl = await generateWithCloudflare(buildCloudflarePrompt(req.body));
-    console.log(`[image] provider=cloudflare (${reason}) ${Date.now() - started}ms`);
+    const cf = await generateCloudflareImage({
+      prompt: buildCloudflarePrompt(req.body),
+      width: req.body?.width, height: req.body?.height, seed: clampSeed(req.body?.seed),
+    });
+    console.log(`[image] provider=cloudflare model=${cf.model} (${reason}) ${Date.now() - started}ms`);
     return res.json({
-      imageUrl,
+      imageUrl: cf.imageUrl,
       provider: 'cloudflare',
+      model: cf.model, width: cf.width, height: cf.height, seed: cf.seed, seedHonored: cf.seedHonored,
       prompt: req.body.prompt,
       imageSize: req.body.imageSize || '1K',
       aspectRatio: req.body.aspectRatio || '16:9',
@@ -350,7 +426,7 @@ app.post('/api/generate-image', async (req, res) => {
   const preferCloudflare =
     cloudflareOk &&
     req.body?.prompt &&
-    (!geminiOk || (process.env.IMAGE_PROVIDER === 'cloudflare' && !wantsImage));
+    (!geminiOk || req.body?.provider === 'cloudflare' || (process.env.IMAGE_PROVIDER === 'cloudflare' && !wantsImage));
   if (preferCloudflare) {
     try {
       return await sendCloudflare(geminiOk ? 'IMAGE_PROVIDER=cloudflare' : 'Gemini not configured');
@@ -378,8 +454,8 @@ app.post('/api/generate-image', async (req, res) => {
 
     const ai = getGenAI();
 
-    // Use gemini-3.1-flash-image-preview per requirement
-    const targetModel = requestedModel || 'gemini-3.1-flash-image-preview';
+    // Use GEMINI_IMAGE_MODEL (default: gemini-3.1-flash-image, Nano Banana 2)
+    const targetModel = requestedModel || process.env.GEMINI_IMAGE_MODEL || 'gemini-3.1-flash-image';
 
     // Parse source image (if editing) or reference image (if style anchoring)
     const activeImageInput = sourceImageUrl || referenceImageUrl;
@@ -501,6 +577,134 @@ app.post('/api/generate-image', async (req, res) => {
   }
 });
 
+// 2b. AI backdrops / scenes: same Cloudflare account, token and FLUX schnell model as the portraits.
+// The key stays on the server. FLUX schnell has no size control (it returns 1024x1024); the client crops to 16:9.
+app.post('/api/generate-backdrop', async (req, res) => {
+  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  if (!prompt) return res.status(400).json({ error: 'Prompt is required' });
+  if (prompt.length > 1500) return res.status(400).json({ error: 'Prompt is too long (max 1500 characters)' });
+  if (!cloudflareConfigured()) {
+    return res.status(503).json({ error: 'Image generation is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.' });
+  }
+  try {
+    const started = Date.now();
+    const cf = await generateCloudflareImage({ prompt, width: req.body?.width ?? 1024, height: req.body?.height ?? 576, seed: clampSeed(req.body?.seed) });
+    console.log(`[backdrop] provider=cloudflare model=${cf.model} ${Date.now() - started}ms`);
+    res.json({ imageUrl: cf.imageUrl, provider: 'cloudflare', model: cf.model, width: cf.width, height: cf.height, seed: cf.seed, seedHonored: cf.seedHonored });
+  } catch (error: any) {
+    console.error('Backdrop generation error:', error?.message || error);
+    res.status(500).json({ error: error?.message || 'Failed to generate backdrop' });
+  }
+});
+
+// 2c. True image editing from an instruction: FLUX.2 klein with the current image as the reference.
+// Same Cloudflare account and token. No fallback here: the client falls back to a same-seed regeneration.
+app.post('/api/edit-image', async (req, res) => {
+  const prompt = typeof req.body?.prompt === 'string' ? req.body.prompt.trim() : '';
+  // One reference (`image`, the original contract) or up to four (`images`: image 1 first, e.g. an uploaded anchor photo).
+  const images: string[] = Array.isArray(req.body?.images) ? req.body.images : typeof req.body?.image === 'string' ? [req.body.image] : [];
+  if (!prompt) return res.status(400).json({ error: 'Instruction is required' });
+  if (prompt.length > 1500) return res.status(400).json({ error: 'Instruction is too long (max 1500 characters)' });
+  if (images.length === 0 || images.some((im) => typeof im !== 'string' || !dataUrlToBlob(im))) {
+    return res.status(400).json({ error: 'An image (JPEG, PNG or WebP data URL) is required' });
+  }
+  if (images.length > MAX_REFERENCE_IMAGES) return res.status(400).json({ error: `At most ${MAX_REFERENCE_IMAGES} reference images are supported` });
+  if (images.some((im) => im.length > 6_000_000)) return res.status(400).json({ error: 'Image is too large to edit' });
+  if (!cloudflareConfigured()) {
+    return res.status(503).json({ error: 'Image editing is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.', code: 'edit_unavailable' });
+  }
+  try {
+    const started = Date.now();
+    const width = clampDim(req.body?.width, 1024);
+    const height = clampDim(req.body?.height, 1024);
+    const seed = clampSeed(req.body?.seed);
+    const imageUrl = await cloudflareKlein({ prompt, width, height, seed, images });
+    console.log(`[edit] provider=cloudflare model=flux-2-klein-4b refs=${images.length} ${Date.now() - started}ms`);
+    res.json({ imageUrl, provider: 'cloudflare', model: 'flux-2-klein-4b', method: 'edit', width, height, seed });
+  } catch (error: any) {
+    console.error('Image edit error:', error?.message || error);
+    res.status(502).json({ error: error?.message || 'Image editing is unavailable', code: 'edit_unavailable' });
+  }
+});
+
+// 2d. Slideshow outline writer: a Workers AI text model on the same Cloudflare account and token (no new key).
+// The model's reply is parsed and cleaned here, so the page only ever receives short plain strings.
+const CF_OUTLINE_MODELS = ['@cf/meta/llama-3.3-70b-instruct-fp8-fast', '@cf/meta/llama-3.1-8b-instruct-fp8-fast'];
+export interface OutlineSlide { caption: string; narration: string; scene: string }
+
+const tidyText = (v: unknown, max: number): string =>
+  typeof v === 'string' ? v.replace(/[\u0000-\u001f\u007f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, max).trim() : '';
+
+/** Model reply (text) -> a clean list of slides. Throws if there are fewer than two usable slides. */
+export function cleanOutline(raw: unknown, count: number): OutlineSlide[] {
+  let data: unknown = raw;
+  if (typeof raw === 'string') {
+    const a = raw.indexOf('['), b = raw.lastIndexOf(']');
+    if (a < 0 || b <= a) throw new Error('The outline was not a list');
+    data = JSON.parse(raw.slice(a, b + 1));
+  }
+  if (!Array.isArray(data)) throw new Error('The outline was not a list');
+  const slides = data
+    .map((it: any) => ({ caption: tidyText(it?.caption, 60), narration: tidyText(it?.narration, 240), scene: tidyText(it?.scene, 240) }))
+    .filter((s) => s.caption && s.scene)
+    .slice(0, count);
+  if (slides.length < 2) throw new Error('The outline had too few usable slides');
+  return slides;
+}
+
+async function cloudflareOutline(o: { topic: string; audience: string; tone: string; count: number }): Promise<{ slides: OutlineSlide[]; model: string }> {
+  const system =
+    'You write short slideshow outlines for a college class presentation. Reply with ONLY a JSON array, no markdown and no commentary. ' +
+    'Each item is an object with exactly these keys: "caption" (the on-screen title, at most 60 characters), ' +
+    '"narration" (what the narrator says out loud, one or two short sentences, at most 220 characters), ' +
+    '"scene" (the picture for the slide, at most 200 characters, describing only what is seen: people, place, light and mood; ' +
+    'never mention text, words, letters, signs or logos in the picture). ' +
+    'Make captions vivid and specific, never generic labels like "Intro" or "Conclusion". Write the narration in first person, as the presenter. ' +
+    'Make every scene a concrete, different image: change the place, the light and how close the camera is from slide to slide, and say what any person in it is doing. ' +
+    `Write exactly ${o.count} items. The first slide is a hook and the last slide is a closing line.`;
+  const user = `Topic: ${o.topic}\nAudience: ${o.audience}\nTone: ${o.tone}\nSlides: ${o.count}`;
+  let lastErr = 'no model answered';
+  for (const model of CF_OUTLINE_MODELS) {
+    try {
+      const resp = await fetch(cfUrl(model), {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${process.env.CLOUDFLARE_API_TOKEN}`, 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: [{ role: 'system', content: system }, { role: 'user', content: user }], max_tokens: 1400, temperature: 0.6 }),
+        signal: AbortSignal.timeout(40_000),
+      });
+      const json: any = await resp.json().catch(() => null);
+      if (!resp.ok) { lastErr = `${model}: ${json?.errors?.[0]?.message || `HTTP ${resp.status}`}`; continue; }
+      const result = json?.result;
+      const text = result?.response ?? result?.choices?.[0]?.message?.content ?? result?.output_text ?? '';
+      return { slides: cleanOutline(typeof text === 'string' || Array.isArray(text) ? text : JSON.stringify(text), o.count), model: model.replace('@cf/', '') };
+    } catch (e: any) {
+      lastErr = `${model}: ${e?.message || e}`;
+    }
+  }
+  throw new Error(`The outline writer is unavailable (${lastErr})`);
+}
+
+app.post('/api/outline', async (req, res) => {
+  const topic = tidyText(req.body?.topic, 300);
+  const pick = (v: unknown, list: string[]) => (typeof v === 'string' && list.includes(v) ? v : list[0]);
+  const audience = pick(req.body?.audience, ['my classmates', 'my professor', 'a general audience']);
+  const tone = pick(req.body?.tone, ['warm and personal', 'confident and clear', 'playful and fun']);
+  const count = Math.min(10, Math.max(3, Number.isInteger(req.body?.count) ? req.body.count : 6));
+  if (!topic) return res.status(400).json({ error: 'A topic is required' });
+  if (!cloudflareConfigured()) {
+    return res.status(503).json({ error: 'The outline writer is not configured. Add CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_API_TOKEN.', code: 'outline_unavailable' });
+  }
+  try {
+    const started = Date.now();
+    const out = await cloudflareOutline({ topic, audience, tone, count });
+    console.log(`[outline] provider=cloudflare model=${out.model} slides=${out.slides.length} ${Date.now() - started}ms`);
+    res.json({ slides: out.slides, model: out.model, source: 'ai' });
+  } catch (error: any) {
+    console.error('Outline error:', error?.message || error);
+    res.status(502).json({ error: error?.message || 'The outline writer is unavailable', code: 'outline_unavailable' });
+  }
+});
+
 // 3. Audio Transcription (gemini-3.5-transcribe)
 app.post('/api/transcribe-audio', async (req, res) => {
   try {
@@ -548,58 +752,77 @@ app.post('/api/transcribe-audio', async (req, res) => {
   }
 });
 
-// 4. Veo 3 Video Generation (veo-3.1-fast-generate-preview)
-// Text-to-Video & Image-to-Video animation
+// 4. Video Generation using Gemini Omni Flash (Interactions API)
+const VIDEO_MODEL = process.env.GEMINI_VIDEO_MODEL || 'gemini-omni-1.1-flash';
+
 app.post('/api/generate-video', async (req, res) => {
+  if (!process.env.GEMINI_API_KEY) {
+    return res.status(503).json({
+      error: 'Gemini API key not configured. Add GEMINI_API_KEY to your .env file.',
+      code: 'not_configured',
+    });
+  }
+
   try {
     const {
       prompt = 'Slow cinematic camera pan across a quiet green valley at sunrise',
       imageUrl,
       aspectRatio = '16:9',
       resolution = '720p',
-    } = req.body;
+    } = req.body ?? {};
 
     const ai = getGenAI();
     const validAspectRatio = aspectRatio === '9:16' ? '9:16' : '16:9';
+    const validResolution = resolution === '1080p' ? '1080p' : resolution === '360p' ? '360p' : '720p';
 
-    const config: any = {
-      numberOfVideos: 1,
-      resolution: resolution === '1080p' ? '1080p' : '720p',
-      aspectRatio: validAspectRatio,
-    };
-
-    let operation;
-    if (imageUrl) {
-      const parsedImage = await parseImageToPart(imageUrl);
-      if (parsedImage?.inlineData) {
-        operation = await (ai.models as any).generateVideos({
-          model: 'veo-3.1-fast-generate-preview',
-          prompt: prompt || 'Animate this scene with smooth cinematic camera motion',
-          image: {
-            imageBytes: parsedImage.inlineData.data,
-            mimeType: parsedImage.inlineData.mimeType,
+    const parsedImage = imageUrl ? await parseImageToPart(imageUrl) : null;
+    const textPrompt = String(prompt || 'Animate this scene with smooth cinematic camera motion').trim();
+    const input: any = parsedImage?.inlineData
+      ? [
+          {
+            type: 'image',
+            data: parsedImage.inlineData.data,
+            mime_type: parsedImage.inlineData.mimeType,
           },
-          config,
-        });
-      }
-    }
+          { type: 'text', text: textPrompt },
+        ]
+      : textPrompt;
 
-    if (!operation) {
-      operation = await (ai.models as any).generateVideos({
-        model: 'veo-3.1-fast-generate-preview',
-        prompt,
-        config,
+    const interaction = await ai.interactions.create({
+      model: VIDEO_MODEL,
+      input,
+      response_format: {
+        type: 'video',
+        aspect_ratio: validAspectRatio,
+        resolution: validResolution,
+        delivery: 'inline',
+      },
+    });
+
+    const v = interaction.output_video;
+    if (!v?.data && !v?.uri) {
+      return res.status(502).json({
+        error: `No video returned from ${VIDEO_MODEL} (status: ${interaction.status})`,
+        status: interaction.status,
       });
     }
 
+    const videoUrl = v.data
+      ? `data:${v.mime_type || 'video/mp4'};base64,${v.data}`
+      : v.uri;
+
     res.json({
-      operationName: operation.name,
+      videoUrl,
+      interactionId: interaction.id,
+      model: VIDEO_MODEL,
       aspectRatio: validAspectRatio,
+      resolution: validResolution,
     });
   } catch (error: any) {
-    console.error('Veo Video Generation Error:', error);
-    res.status(500).json({
-      error: error?.message || 'Failed to initiate video generation',
+    console.error('Gemini Video Generation Error:', error);
+    const status = typeof error?.status === 'number' && error.status >= 400 && error.status < 600 ? error.status : 500;
+    res.status(status).json({
+      error: error?.message || 'Failed to generate video',
     });
   }
 });
@@ -656,6 +879,11 @@ app.post('/api/video-download', async (req, res) => {
     }
 
     res.setHeader('Content-Type', 'video/mp4');
+    if (videoRes.body) {
+      const { Readable } = await import('node:stream');
+      Readable.fromWeb(videoRes.body as any).pipe(res);
+      return;
+    }
     const arrayBuffer = await videoRes.arrayBuffer();
     res.send(Buffer.from(arrayBuffer));
   } catch (error: any) {
@@ -1338,4 +1566,9 @@ async function startServer() {
   });
 }
 
-startServer();
+// On Vercel the app is exported as a serverless handler; locally it starts its own server.
+if (!process.env.VERCEL) {
+  startServer();
+}
+
+export default app;

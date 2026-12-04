@@ -1,0 +1,56 @@
+{
+  "_about": "Voiceover for the 4 showcase videos: the on-screen caption text, cleaned up to be read aloud. at = second the line starts (when that caption appears). One ElevenLabs voice per video.",
+  "videos": [
+    { "file": "01_The_Deadline_AI_ML_1003_Room_211", "voice": "Chris", "voiceId": "iP95p4xoKVk53GoZ742B", "lines": [
+      { "at": 0.3, "text": "Avatar Studios. The Deadline." },
+      { "at": 3.3, "text": "One real anchor photo. Identity preserved across every world: real photo, stained glass, 3D cyborg." },
+      { "at": 9.2, "text": "One anchor photo sets the look." },
+      { "at": 12.2, "text": "Finals week. One big idea, one AI class to prove it." },
+      { "at": 15.2, "text": "Heading to Rose State with the prototype." },
+      { "at": 18.2, "text": "Scripts, prompts and slides, coming together." },
+      { "at": 21.2, "text": "From raw words to deterministic prompts." },
+      { "at": 24.2, "text": "Prompt becomes portrait. Script becomes voice." },
+      { "at": 27.2, "text": "AI and ML ten-oh-three, Room two-eleven. The December ninth showcase." },
+      { "at": 31.7, "text": "Ready to present, live, in front of the class." },
+      { "at": 35.2, "text": "Avatar Studios. Innovation lives here." },
+      { "at": 38.7, "text": "Rose State College. December ninth, 2026." }
+    ]},
+    { "file": "02_AI_Professor_Avatar_Showcase", "voice": "Eric", "voiceId": "cjVigY5qzO86Huf0OWal", "lines": [
+      { "at": 0.3, "text": "One real anchor photo of the professor, pinned beside every scene to check the likeness." },
+      { "at": 3.8, "text": "Style one, stained glass. Same hairline, glasses, beard and warm laugh." },
+      { "at": 7.8, "text": "Style two, educator. Same glasses, beard and blue gingham shirt." },
+      { "at": 11.8, "text": "Style three, 3D animation. Same build and joyful expression." },
+      { "at": 15.8, "text": "Style four, cyberpunk. Same face, glasses and trimmed gray beard." },
+      { "at": 19.8, "text": "Style five, inventor. Same smile and facial proportions." },
+      { "at": 23.8, "text": "Style six, historical. Same warm laugh, glasses and broad frame." },
+      { "at": 27.8, "text": "Style seven, space. Same eyes, glasses, beard and joyful expression." },
+      { "at": 31.8, "text": "Style eight, fantasy. Same hairline, glasses and broad shoulders." },
+      { "at": 35.8, "text": "Style nine, Avatar Studios. One identity across all nine worlds." },
+      { "at": 39.8, "text": "Nine worlds. One unchanged identity." }
+    ]},
+    { "file": "03_Rose_State_Campus_Showcase", "voice": "Sarah", "voiceId": "EXAVITQu4vr4xnSDxMaL", "lines": [
+      { "at": 0.3, "text": "Rose State College, Midwest City, Oklahoma. Grounded in real campus photos." },
+      { "at": 3.8, "text": "Two human anchors: the student, Ricky, and the AI professor." },
+      { "at": 8.2, "text": "Arriving at Rose State. One photo grounds the real campus entrance." },
+      { "at": 12.2, "text": "Real campus anchors, from the Hudiburg Center to the Student Commons." },
+      { "at": 16.2, "text": "The AI professor at Rose State. Same face, glasses, beard and smile." },
+      { "at": 20.2, "text": "Walking the campus hallway. Same build, hair and gingham shirt." },
+      { "at": 24.2, "text": "The Tinker Federal Credit Union Café, collaborating with students." },
+      { "at": 28.2, "text": "Learn. Create. Innovate. Hands-on AI and machine learning at Rose State." },
+      { "at": 32.2, "text": "Discover, explore, create. Turn ideas into reality with Avatar Studios." },
+      { "at": 36.2, "text": "Rose State College and Avatar Studios. Innovation lives here." },
+      { "at": 40.2, "text": "Thank you for visiting our showcase." }
+    ]},
+    { "file": "04_Avatar_Studios_How_It_Works_Reel", "voice": "Alice", "voiceId": "Xb7hH8MSUJpSbSDYk0k2", "lines": [
+      { "at": 0.3, "text": "How Avatar Studios works." },
+      { "at": 3.8, "text": "From deadline to working engine. Prompt to portrait, built for Rose State College." },
+      { "at": 8.2, "text": "Step one, format. Pick Android, PWA or TikTok, and describe your scene in plain words." },
+      { "at": 13.2, "text": "Steps two and three, the avatar. Structured blanks own the prompt, and anchor photos lock identity across edits." },
+      { "at": 19.2, "text": "Step four, voice. Your script becomes natural speech from ElevenLabs voices." },
+      { "at": 24.2, "text": "Preview. Check framing, captions and mobile safe zones before exporting." },
+      { "at": 29.2, "text": "Step five, slideshow. Chain scenes with locked style, narration, PowerPoint and video export." },
+      { "at": 35.2, "text": "Step six, share it. Download it, present it, or send it to a friend." },
+      { "at": 40.2, "text": "Built with Cloudflare FLUX and ElevenLabs." }
+    ]}
+  ]
+}
