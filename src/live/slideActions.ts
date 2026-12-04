@@ -22,7 +22,7 @@ export function planSlide(deck: Deck, slide: Pick<Slide, 'scene' | 'seed' | 'fie
     return { record, refs, prompt: refs.length ? anchoredPrompt('scene', record, refs) : assemblePrompt('scene', record) };
   }
   const person = deck.withPerson ? primaryPerson(ctx.anchors, ctx.on, ctx.notes) : null;
-  return { record: null, refs: person ? [person] : [], prompt: slidePrompt(deck, slide, !!person) };
+  return { record: null, refs: person ? [person] : [], prompt: slidePrompt(deck, slide, person) };
 }
 
 export type SlideImageResult = { ok: true; image: string; anchored: boolean } | { ok: false; message: string };

@@ -52,7 +52,8 @@ export function FormatStep() {
   const { s, d, ex, frameEx, svg, portrait, liveFrame } = useCurrent();
   const cue = ex.cues[Math.min(1, ex.cues.length - 1)];
   return (
-    <div className="grid lg:grid-cols-[320px_1fr] gap-6">
+    // Live: the "Choose a format" panel hugs its content instead of stretching to the height of the right column.
+    <div className={`grid lg:grid-cols-[320px_1fr] gap-6${APP_MODE === 'live' ? ' items-start' : ''}`}>
       <Panel title="Choose a format">
         <div className="flex flex-col gap-3" role="radiogroup" aria-label="Format">
           {FORMAT_ORDER.map((f) => {

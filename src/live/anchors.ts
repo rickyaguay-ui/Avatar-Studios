@@ -64,6 +64,15 @@ export function resolveFields(input: Partial<Fields>, anchors: Anchors, on: bool
   return { fields: out, refs, missing };
 }
 
+/** What each person photo must keep. Only name features the person really has: naming one they lack (even as "no beard")
+ *  makes the model add it. Me: face and hair only. Professor: his glasses and beard are part of the likeness.
+ *  Each is followed by ", so the new picture looks like them." */
+export const PERSON_KEEP: Record<'me' | 'professor' | 'extra', string> = {
+  me: 'keep exactly the same face and hair as in this photo',
+  professor: 'keep exactly the same face, hair, glasses and beard as in this photo',
+  extra: 'keep exactly the same face and hair as in this photo',
+};
+
 /** The sentences that tell the model what each reference image is. Empty when there are no references. */
 export function refRule(refs: Ref[]): string {
   return refs.map((r, i) => {
@@ -71,7 +80,7 @@ export function refRule(refs: Ref[]): string {
     const note = r.note ? ` Details: ${cleanNote(r.note)}.` : ''; // what the user said about this photo, e.g. "clean-shaven"
     if (r.role === 'place') return `Image ${n} shows the real place: keep its buildings and look as the setting.${note}`;
     if (r.role === 'extra') return `Image ${n} is an extra reference: keep exactly what it shows.${note}`;
-    return `Image ${n} shows ${r.role === 'professor' ? 'the professor' : 'the person'}: keep exactly the same face, hair and facial hair as in this photo, so the new picture looks like them.${note}`;
+    return `Image ${n} shows ${r.role === 'professor' ? 'the professor' : 'the person'}: ${PERSON_KEEP[r.role]}, so the new picture looks like them.${note}`;
   }).join(' ');
 }
 

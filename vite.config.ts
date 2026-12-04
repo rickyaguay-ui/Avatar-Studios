@@ -33,12 +33,41 @@ function liveSocialCard(): Plugin {
   };
 }
 
+// Live build only: the finals showcase videos (src/live/showcase-videos -> /showcase/) and the intro clips
+// (src/live/intro-videos -> /intro-video/). They are kept out of public/ so the Demo build never gets them.
+// In dev, the same folders are served at those paths.
+const LIVE_MEDIA: Record<string, string> = {
+  showcase: path.resolve(__dirname, 'src/live/showcase-videos'),
+  'intro-video': path.resolve(__dirname, 'src/live/intro-videos'),
+};
+function liveShowcaseVideos(): Plugin {
+  const files = (dir: string) => fs.readdirSync(dir).filter((f) => /\.(mp4|jpg)$/.test(f));
+  return {
+    name: 'live-showcase-videos',
+    configureServer(server) {
+      for (const [route, dir] of Object.entries(LIVE_MEDIA)) {
+        server.middlewares.use(`/${route}`, (req, res, next) => {
+          const name = decodeURIComponent((req.url ?? '').split('?')[0].replace(/^\//, ''));
+          if (!files(dir).includes(name)) return next();
+          res.setHeader('Content-Type', name.endsWith('.mp4') ? 'video/mp4' : 'image/jpeg');
+          fs.createReadStream(path.join(dir, name)).pipe(res);
+        });
+      }
+    },
+    generateBundle() {
+      for (const [route, dir] of Object.entries(LIVE_MEDIA)) {
+        for (const f of files(dir)) this.emitFile({type: 'asset', fileName: `${route}/${f}`, source: fs.readFileSync(path.join(dir, f))});
+      }
+    },
+  };
+}
+
 // `vite build --mode demo` produces the hosted Demo-mode site (dist-demo, no server, no keys).
 // Anything else is the Live-mode UI served by server.ts.
 export default defineConfig(({mode}) => {
   const demo = mode === 'demo';
   return {
-    plugins: [react(), tailwindcss(), ...(demo ? [] : [liveSocialCard()])],
+    plugins: [react(), tailwindcss(), ...(demo ? [] : [liveSocialCard(), liveShowcaseVideos()])],
     define: {__APP_MODE__: JSON.stringify(demo ? 'demo' : 'live')},
     build: {outDir: demo ? 'dist-demo' : 'dist'},
     resolve: {

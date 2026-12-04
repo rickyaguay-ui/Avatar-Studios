@@ -68,6 +68,9 @@ test('slide prompts: locked style first; with an anchor, image 1 is the person; 
   assert.equal(slidePrompt(deck, { scene: 'a library at night.' }, false), `${deck.style}, wide shot: a library at night. No text, no logos.`);
   const a = slidePrompt(deck, { scene: 'a student presenting' }, true);
   assert.match(a, /^Image 1 shows the real person/); assert.match(a, /keep exactly the same face/); assert.match(a, /with the person from image 1/);
+  assert.doesNotMatch(a, /facial hair|beard|mustache|stubble|shaven|glasses/);
+  const prof = slidePrompt(deck, { scene: 'a teacher at the board' }, { role: 'professor', note: 'gray beard' });
+  assert.match(prof, /same face, hair, glasses and beard/); assert.match(prof, /Details: gray beard\./); assert.doesNotMatch(prof, /clean-shaven/);
   assert.match(slidePrompt(deck, { scene: 'a board that reads "HELLO"' }, false), /No logos\.$/);
 });
 

@@ -75,9 +75,9 @@ const STEPS: Step[] = [
   },
   {
     key: 'inventor', caption: 'Inventor',
-    scene: '{who} as a steampunk inventor in a workshop of gears and holographic blueprints.',
+    scene: '{who} as a steampunk inventor holding up a holographic blueprint in a workshop of gears.',
     fields: (w) => ({
-      subject: w, action: 'wearing leather goggles pushed up on the forehead and adjusting a glowing holographic blueprint', setting: 'a brass-and-gears workshop',
+      subject: w, action: 'wearing leather goggles pushed up on the forehead, holding up a glowing holographic blueprint and looking straight at the camera', setting: 'a brass-and-gears workshop',
       lighting: 'warm amber workshop light with blue holograms', style: 'detailed steampunk digital art', camera: 'medium shot', mood: 'curious',
     }),
     say: { professor: 'World two: inventor. Goggles, gears and holographic blueprints.', me: 'World two: inventor, which is basically what I did all semester.' },

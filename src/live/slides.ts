@@ -1,6 +1,7 @@
 // Slideshow builder: data model and the pure logic around it (no browser, no network), so it can be tested.
 // A deck is an ordered list of slides. Each slide has an on-screen caption, a narration line, a scene description for
 // the picture, and a timing. One locked style (and optionally one anchor photo) keeps every picture in the same look.
+import { PERSON_KEEP, cleanNote, type Ref } from './anchors';
 import { FINAL_SLIDES } from './finalDeck';
 import { PERSONAL_STARTERS } from './personal';
 import type { Fields } from './promptRecord';
@@ -86,11 +87,14 @@ export function slideTimeMs(s: Pick<Slide, 'durationMs' | 'audioMs'>, narrationO
 const WANTS_TEXT = /\breads\b|"[^"]+"/i;
 
 /** The picture prompt for one slide: locked style first, then the scene. With an anchor photo, image 1 is the person. */
-export function slidePrompt(deck: Deck, slide: Pick<Slide, 'scene'>, anchored: boolean): string {
+export function slidePrompt(deck: Deck, slide: Pick<Slide, 'scene'>, person: Pick<Ref, 'role' | 'note'> | boolean | null): string {
   const scene = slide.scene.trim().replace(/[.\s]+$/, '');
   const text = WANTS_TEXT.test(scene) ? 'No logos.' : 'No text, no logos.';
-  if (anchored) {
-    return `Image 1 shows the real person this picture is about: keep exactly the same face, hair and facial hair as in the photo, so the new picture looks like them.` +
+  if (person) {
+    const p: Pick<Ref, 'role' | 'note'> = person === true ? { role: 'me' } : person;
+    const keep = PERSON_KEEP[p.role === 'professor' || p.role === 'extra' ? p.role : 'me'];
+    const note = p.note ? ` Details: ${cleanNote(p.note)}.` : '';
+    return `Image 1 shows the real person this picture is about: ${keep}, so the new picture looks like them.${note} ` +
       `${deck.style}, medium shot: ${scene}, with the person from image 1 in the scene. ${text}`;
   }
   return `${deck.style}, wide shot: ${scene}. ${text}`;

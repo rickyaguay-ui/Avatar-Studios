@@ -57,8 +57,11 @@ test('without a photo (or with anchors switched off) a plain stand-in is used, n
 
 test('reference rules say what each image is; people keep their face, a place keeps its buildings', () => {
   const rule = refRule([{ role: 'professor', url: 'a' }, { role: 'me', url: 'b' }, { role: 'place', url: 'c' }]);
-  assert.match(rule, /Image 1 shows the professor: keep exactly the same face, hair and facial hair as in this photo, so the new picture looks like them\./);
-  assert.match(rule, /Image 2 shows the person: keep exactly the same face/);
+  assert.match(rule, /Image 1 shows the professor: keep exactly the same face, hair, glasses and beard as in this photo, so the new picture looks like them\./);
+  assert.match(rule, /Image 2 shows the person: keep exactly the same face and hair as in this photo, so the new picture looks like them\./);
+  assert.doesNotMatch(refRule([{ role: 'me', url: 'b' }]), /facial hair|beard|mustache|stubble|clean-shaven|glasses/i, 'never name features Ricky does not have');
+  assert.match(refRule([{ role: 'professor', url: 'a' }]), /glasses and beard/, 'the professor keeps his glasses and beard');
+  assert.doesNotMatch(rule, /facial hair/, 'no "keep the facial hair" for anyone');
   assert.match(rule, /Image 3 shows the real place: keep its buildings and look as the setting\./);
   assert.equal(refRule([]), '');
 });

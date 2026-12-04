@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { rolesIn, type Anchors } from './anchors';
+import { PERSON_KEEP, rolesIn, type Anchors } from './anchors';
 import type { ImageApi } from './imageActions';
 import { LIMITS } from './slides';
 import {
@@ -148,7 +148,7 @@ test('both decks use the same templates: only the anchor photo changes', async (
   await runShowcase({ ...base('me', anchors({ me: ME })), api: b.api });
   assert.deepEqual(b.calls.map((c) => c.images), Array(8).fill([ME]));
   assert.deepEqual(a.calls.map((c) => c.seed), b.calls.map((c) => c.seed));
-  const asPerson = (calls: { prompt: string }[]) => calls.map((c) => c.prompt.split('the professor').join('the person'));
+  const asPerson = (calls: { prompt: string }[]) => calls.map((c) => c.prompt.split(PERSON_KEEP.professor).join(PERSON_KEEP.me).split('the professor').join('the person'));
   assert.deepEqual(asPerson(a.calls), b.calls.map((c) => c.prompt), 'identical prompts apart from who the person is');
 });
 
@@ -195,10 +195,13 @@ test('"Make every picture new" redoes all eight with new seeds; the normal run k
   assert.deepEqual(keep.calls.map((c) => c.seed), fixed.calls.map((c) => c.seed), 'without fresh the fixed seeds are used');
 });
 
-test('no prompt mentions glasses, and expressions are not forced to a smile, so the picture stays close to the photo', () => {
-  for (const id of SHOWCASE_IDS) {
-    const text = JSON.stringify(showcasePrompts(showcaseSlides(id, DEFAULT_NAMES), anchors({ me: ME, professor: PROF, place: PLACE }), true).map((p) => p.prompt));
-    assert.doesNotMatch(text, /glasses|smil|grin/i, id);
+test('glasses and beard are named only in the professor photo rule; the me deck never names them; no forced smile', () => {
+  const all = anchors({ me: ME, professor: PROF, place: PLACE });
+  const me = JSON.stringify(showcasePrompts(showcaseSlides('me', DEFAULT_NAMES), all, true).map((p) => p.prompt));
+  assert.doesNotMatch(me, /glasses|beard|mustache|stubble|shaven|facial hair|smil|grin/i);
+  for (const p of showcasePrompts(showcaseSlides('professor', DEFAULT_NAMES), all, true)) {
+    assert.match(p.prompt, /glasses and beard/, 'the professor keeps his glasses and beard');
+    assert.doesNotMatch(p.prompt.split(PERSON_KEEP.professor).join(''), /glasses|beard|facial hair|smil|grin/i, 'only the professor rule names them');
   }
 });
 

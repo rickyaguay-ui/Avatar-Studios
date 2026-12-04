@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { provider } from '../services/provider';
 import { Button, Img, Panel } from '../studio/Media';
 import { useStudio } from '../studio/state';
@@ -14,6 +14,8 @@ import { isEmptyBlanks, sceneRecordFromBlanks } from './templates';
 /** Live-mode scene panel: ONE generation for the whole picture. Say it in your own words (typed or spoken) and the fixed-rule parser
  *  fills the blanks, or fill the blanks yourself; people come from your anchor photos ({me}, {professor}), the place from {place}.
  *  Then edit the result with the prompt fields, the Edit button and the refiners. Used in Format, Avatar and Preview. */
+export const GENERATE_SCENE_EVENT = 'avatar-studios-generate-scene';
+
 export function LiveBackdropPanel() {
   const { s, d } = useStudio();
   const text = s.sceneDraft;
@@ -35,8 +37,18 @@ export function LiveBackdropPanel() {
     if (!r.ok) { setMsg(r.message); return; }
     d({ t: 'imgGen', kind: 'scene', version: { ...r.version, id: 0 } });
   };
+  // The side tray's "Generate scene" shortcut: scroll here and press Generate.
+  const panelRef = useRef<HTMLDivElement>(null);
+  const genRef = useRef(generate); genRef.current = generate;
+  const busyRef = useRef(busy); busyRef.current = busy;
+  useEffect(() => {
+    const on = () => { panelRef.current?.scrollIntoView({ behavior: 'smooth', block: 'center' }); if (!busyRef.current) void genRef.current(); };
+    window.addEventListener(GENERATE_SCENE_EVENT, on);
+    return () => window.removeEventListener(GENERATE_SCENE_EVENT, on);
+  }, []);
 
   return (
+    <div ref={panelRef}>
     <Panel title="Scene: one generation">
       <p className="text-xs text-ink-400 mb-3">
         The whole picture comes from one generation: the people (from your anchor photos), the place and the look together. Say it in your own words and the blanks fill in,
@@ -99,5 +111,6 @@ export function LiveBackdropPanel() {
         {s.backdrop && !ai && <Button className="mt-3" onClick={() => d({ t: 'backdrop', url: null })}>Use the default backdrop</Button>}
       </details>
     </Panel>
+    </div>
   );
 }
